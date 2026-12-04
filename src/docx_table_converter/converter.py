@@ -1,0 +1,395 @@
+"""Explicit, conservative metadata-table conversion."""
+
+import argparse
+from copy import deepcopy
+from pathlib import Path
+import os
+import sys
+from tempfile import NamedTemporaryFile
+from zipfile import BadZipFile, ZipFile
+
+from lxml import etree
+
+from .classifier import classify_table
+from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
+from .numbering import import_list, load_reference_levels
+from .package import DocxPackage
+
+RELS_PART = "word/_rels/document.xml.rels"
+NUM_REL = NS["r"] + "/numbering"
+NUM_TYPE = (
+    "application/vnd.openxmlformats-officedocument." "wordprocessingml.numbering+xml"
+)
+
+
+def signature(node):
+    return (
+        node.tag,
+        tuple(sorted(node.attrib.items())),
+        node.text,
+        tuple((signature(child), child.tail) for child in node),
+    )
+
+
+def paragraph_payload(root):
+    return [
+        tuple(
+            (signature(child), child.tail) for child in p if child.tag != w_tag("pPr")
+        )
+        for p in root.iter(w_tag("p"))
+    ]
+
+
+def plan_table(table):
+    if classify_table(table)["kind"] != "LABEL_VALUE":
+        raise ValueError("Only confirmed LABEL_VALUE tables are supported.")
+
+    forbidden = (
+        "numPr",
+        "sectPr",
+        "framePr",
+        "ins",
+        "del",
+        "moveFrom",
+        "moveTo",
+        "pPrChange",
+        "rPrChange",
+        "tblPrChange",
+        "trPrChange",
+        "tcPrChange",
+        "cellIns",
+        "cellDel",
+        "cellMerge",
+        "sdt",
+        "customXml",
+        "object",
+    )
+
+    if any(table.find(f".//{w_tag(tag)}") is not None for tag in forbidden):
+        raise ValueError("Existing numbering or unsupported revision/content markup.")
+
+    if table.xpath('.//*[local-name()="AlternateContent"]'):
+        raise ValueError("AlternateContent requires manual review.")
+
+    plan = []
+
+    for row in table.findall(w_tag("tr")):
+        label, value = row.findall(w_tag("tc"))
+
+        plan.append((label.find(w_tag("p")), 0))
+
+        for paragraph in value.findall(w_tag("p")):
+            # Preserve empty paragraphs without adding empty bullets.
+            has_content = any(child.tag != w_tag("pPr") for child in paragraph)
+
+            plan.append((paragraph, 1 if has_content else None))
+
+    return plan
+
+
+def apply_list(paragraph, num_id, level, levels):
+    if level is None:
+        return
+
+    props = paragraph.find(w_tag("pPr"))
+
+    if props is None:
+        props = etree.Element(w_tag("pPr"))
+        paragraph.insert(0, props)
+
+    num = etree.Element(w_tag("numPr"))
+
+    etree.SubElement(num, w_tag("ilvl")).set(w_tag("val"), str(level))
+
+    etree.SubElement(num, w_tag("numId")).set(w_tag("val"), str(num_id))
+
+    before = {
+        w_tag(name)
+        for name in (
+            "pStyle",
+            "keepNext",
+            "keepLines",
+            "pageBreakBefore",
+            "framePr",
+            "widowControl",
+        )
+    }
+
+    index = 0
+
+    while index < len(props) and props[index].tag in before:
+        index += 1
+
+    props.insert(index, num)
+
+    # Direct indentation can override list indentation.
+    indent = props.find(w_tag("ind"))
+
+    if indent is not None:
+        reference = levels[level].find(f"{w_tag('pPr')}/{w_tag('ind')}")
+
+        if reference is None:
+            raise ValueError("Reference indentation is missing.")
+
+        for name in (
+            "left",
+            "start",
+            "leftChars",
+            "startChars",
+            "firstLine",
+            "firstLineChars",
+            "hanging",
+            "hangingChars",
+        ):
+            indent.attrib.pop(w_tag(name), None)
+
+        indent.attrib.update(reference.attrib)
+
+
+def check_numbering_part(package):
+    if NUMBERING_PART not in package.parts or RELS_PART not in package.parts:
+        raise ValueError("An existing conventional numbering part is required.")
+
+    rels = [node for node in package.xml(RELS_PART) if node.get("Type") == NUM_REL]
+
+    if (
+        len(rels) != 1
+        or rels[0].get("Target")
+        not in {
+            "numbering.xml",
+            "/word/numbering.xml",
+        }
+        or rels[0].get("TargetMode", "Internal") != "Internal"
+    ):
+        raise ValueError("Unsupported numbering relationship.")
+
+    types = [
+        node
+        for node in package.xml("[Content_Types].xml")
+        if node.get("PartName") == "/" + NUMBERING_PART
+    ]
+
+    if len(types) != 1 or types[0].get("ContentType") != NUM_TYPE:
+        raise ValueError("Unsupported numbering content type.")
+
+
+def dump(root):
+    return etree.tostring(
+        root,
+        encoding="UTF-8",
+        xml_declaration=True,
+        standalone=True,
+    )
+
+
+def convert(source, reference, output, selected):
+    source, reference, output = map(Path, (source, reference, output))
+
+    if output.exists() or output.resolve() in {
+        source.resolve(),
+        reference.resolve(),
+    }:
+        raise ValueError("Output must be a new file.")
+
+    if not selected or len(set(selected)) != len(selected):
+        raise ValueError("Select unique, 1-based table numbers.")
+
+    levels = load_reference_levels(reference)
+
+    with DocxPackage(source) as package:
+        if any(part.startswith("_xmlsignatures/") for part in package.parts):
+            raise ValueError("Digitally signed documents are unsupported.")
+
+        check_numbering_part(package)
+
+        root = package.xml(DOCUMENT_PART)
+        body = root.find(w_tag("body"))
+
+        if body is None:
+            raise ValueError("Main document has no body.")
+
+        tables = body.findall(w_tag("tbl"))
+
+        if any(i < 1 or i > len(tables) for i in selected):
+            raise ValueError("Invalid top-level table number.")
+
+        plans = [(tables[i - 1], plan_table(tables[i - 1])) for i in sorted(selected)]
+
+        original_payload = paragraph_payload(root)
+
+        numbering = package.xml(NUMBERING_PART)
+
+        original_numbering = [signature(node) for node in numbering]
+
+        untouched = {
+            name: package.digest(name)
+            for name in package.parts
+            if name
+            not in {
+                DOCUMENT_PART,
+                NUMBERING_PART,
+            }
+        }
+
+        media = package.media_hashes()
+        existing_nodes = list(numbering)
+
+        expected_body = []
+
+        selected_tables = {table: plan for table, plan in plans}
+
+        for child in body:
+            if child in selected_tables:
+                expected_body.extend(p for p, _ in selected_tables[child])
+            else:
+                expected_body.append(child)
+
+        # Transform the existing XML nodes in place.
+        for table, plan in plans:
+            num_id = import_list(numbering, levels)
+
+            index = body.index(table)
+
+            for paragraph, level in plan:
+                apply_list(
+                    paragraph,
+                    num_id,
+                    level,
+                    levels,
+                )
+
+                body.insert(index, paragraph)
+                index += 1
+
+            body.remove(table)
+
+        if paragraph_payload(root) != original_payload or list(body) != expected_body:
+            raise ValueError("Paragraph content or order changed unexpectedly.")
+
+        if [signature(node) for node in existing_nodes] != original_numbering:
+            raise ValueError("Existing numbering changed unexpectedly.")
+
+        changes = {
+            DOCUMENT_PART: dump(root),
+            NUMBERING_PART: dump(numbering),
+        }
+
+        output.parent.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        with NamedTemporaryFile(
+            dir=output.parent,
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+
+        try:
+            with ZipFile(temporary, "w") as archive:
+                for info in package.archive.infolist():
+                    data = (
+                        changes[info.filename]
+                        if info.filename in changes
+                        else package.archive.read(info)
+                    )
+
+                    archive.writestr(
+                        deepcopy(info),
+                        data,
+                    )
+
+            with DocxPackage(temporary) as candidate:
+                if set(candidate.parts) != set(package.parts):
+                    raise ValueError("Package part inventory changed.")
+
+                if any(
+                    candidate.digest(name) != digest
+                    for name, digest in untouched.items()
+                ):
+                    raise ValueError("An unrelated package part changed.")
+
+                if candidate.media_hashes() != media:
+                    raise ValueError("Media integrity check failed.")
+
+                if paragraph_payload(candidate.xml(DOCUMENT_PART)) != original_payload:
+                    raise ValueError("Saved paragraph content changed.")
+
+                for name, data in changes.items():
+                    if candidate.archive.read(name) != data:
+                        raise ValueError(
+                            "Saved XML differs from the planned transformation."
+                        )
+
+            # Publish only a validated file without overwriting.
+            os.link(temporary, output)
+
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    return {
+        "converted_tables": len(plans),
+        "remaining_top_level_tables": (len(tables) - len(plans)),
+        "media_files_verified": len(media),
+        "output": str(output),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+
+    parser.add_argument(
+        "source",
+        type=Path,
+    )
+
+    parser.add_argument(
+        "--reference",
+        required=True,
+        type=Path,
+    )
+
+    parser.add_argument(
+        "--output",
+        required=True,
+        type=Path,
+    )
+
+    parser.add_argument(
+        "--tables",
+        required=True,
+        nargs="+",
+        type=int,
+    )
+
+    args = parser.parse_args()
+
+    try:
+        report = convert(
+            args.source,
+            args.reference,
+            args.output,
+            args.tables,
+        )
+
+    except (
+        OSError,
+        BadZipFile,
+        ValueError,
+        KeyError,
+        RuntimeError,
+        etree.XMLSyntaxError,
+    ) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    for key, value in report.items():
+        print(f"{key.replace('_', ' ').capitalize()}: {value}")
+
+    print("Integrity checks passed; " "visual and screen-reader review required.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
