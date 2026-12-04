@@ -11,6 +11,12 @@ from zipfile import BadZipFile, ZipFile
 from lxml import etree
 
 from .classifier import classify_table
+
+from .sap_instructional import (
+    align_margin,
+    plan_instructional,
+    standalone_bullet_levels,
+)
 from .cover_layout import normalize_cover
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
@@ -46,35 +52,41 @@ def paragraph_payload(root, excluded=()):
 def plan_table(table):
     kind = classify_table(table)["kind"]
 
-    if kind not in {"LABEL_VALUE", "SAP_COVER_PAGE"}:
-        raise ValueError("Only confirmed LABEL_VALUE or SAP_COVER_PAGE tables are supported.")
+    if kind not in {
+        "LABEL_VALUE",
+        "SAP_COVER_PAGE",
+        "SAP_INSTRUCTIONAL_LAYOUT",
+    }:
+        raise ValueError(
+            "Unsupported table conversion strategy."
+        )
 
     forbidden = (
-        "numPr",
-        "sectPr",
-        "framePr",
-        "ins",
-        "del",
-        "moveFrom",
-        "moveTo",
-        "pPrChange",
-        "rPrChange",
-        "tblPrChange",
-        "trPrChange",
-        "tcPrChange",
-        "cellIns",
-        "cellDel",
-        "cellMerge",
-        "sdt",
-        "customXml",
-        "object",
+        "numPr", "sectPr", "framePr",
+        "ins", "del", "moveFrom", "moveTo",
+        "pPrChange", "rPrChange", "tblPrChange",
+        "trPrChange", "tcPrChange",
+        "cellIns", "cellDel", "cellMerge",
+        "sdt", "customXml", "object",
     )
 
-    if any(table.find(f".//{w_tag(tag)}") is not None for tag in forbidden):
-        raise ValueError("Existing numbering or unsupported revision/content markup.")
+    if any(
+        table.find(f".//{w_tag(tag)}") is not None
+        for tag in forbidden
+    ):
+        raise ValueError(
+            "Existing numbering or unsupported revision/content markup."
+        )
 
-    if table.xpath('.//*[local-name()="AlternateContent"]'):
-        raise ValueError("AlternateContent requires manual review.")
+    if kind == "SAP_INSTRUCTIONAL_LAYOUT":
+        return plan_instructional(table)
+
+    if table.xpath(
+        './/*[local-name()="AlternateContent"]'
+    ):
+        raise ValueError(
+            "AlternateContent requires manual review."
+        )
 
     if kind == "SAP_COVER_PAGE":
         return plan_cover(table)
@@ -84,13 +96,19 @@ def plan_table(table):
     for row in table.findall(w_tag("tr")):
         label, value = row.findall(w_tag("tc"))
 
-        plan.append((label.find(w_tag("p")), 0))
+        plan.append(
+            (label.find(w_tag("p")), 0)
+        )
 
         for paragraph in value.findall(w_tag("p")):
-            # Preserve empty paragraphs without adding empty bullets.
-            has_content = any(child.tag != w_tag("pPr") for child in paragraph)
+            has_content = any(
+                child.tag != w_tag("pPr")
+                for child in paragraph
+            )
 
-            plan.append((paragraph, 1 if has_content else None))
+            plan.append(
+                (paragraph, 1 if has_content else None)
+            )
 
     return plan
 
@@ -271,7 +289,18 @@ def convert(
 
         # Transform the existing XML nodes in place.
         for table, plan in plans:
-            num_id = import_list(numbering, levels)
+            instructional = (
+                classify_table(table)["kind"]
+                == "SAP_INSTRUCTIONAL_LAYOUT"
+            )
+
+            table_levels = (
+                standalone_bullet_levels(levels)
+                if instructional
+                else levels
+            )
+
+            num_id = None
 
             index = body.index(table)
 
@@ -279,12 +308,26 @@ def convert(
                 if level == DROP_PARAGRAPH:
                     continue
 
-                apply_list(
-                    paragraph,
-                    num_id,
-                    level,
-                    levels,
-                )
+                if level is not None:
+                    if num_id is None:
+                        num_id = import_list(
+                            numbering, table_levels
+                        )
+
+                    apply_list(
+                        paragraph,
+                        num_id,
+                        level,
+                        table_levels,
+                    )
+
+                    if instructional:
+                        align_margin(paragraph)
+
+                elif instructional:
+                    # Start an independent bullet group after
+                    # intervening instructional paragraphs.
+                    num_id = None
 
                 body.insert(index, paragraph)
                 index += 1

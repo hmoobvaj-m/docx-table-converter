@@ -105,25 +105,50 @@ def insert_before(root, node, names):
 
 
 def import_list(numbering, levels) -> int:
-    """Append an independent list; leave existing definitions untouched."""
+    """Import an independent list without altering existing lists."""
 
     if numbering.tag != w_tag("numbering"):
         raise ValueError("Expected a Word numbering root.")
 
-    if len(levels) != 2 or [level.get(w_tag("ilvl")) for level in levels] != ["0", "1"]:
-        raise ValueError("Expected reference levels 0 and 1.")
+    if (
+        len(levels) not in (1, 2)
+        or [
+            level.get(w_tag("ilvl"))
+            for level in levels
+        ] != [
+            str(i) for i in range(len(levels))
+        ]
+    ):
+        raise ValueError("Expected sequential list levels.")
 
-    abstract_id = next_id(numbering, "abstractNum", "abstractNumId", 0)
+    if (
+        len(levels) == 1
+        and read_value(levels[0], "numFmt") != "bullet"
+    ):
+        raise ValueError("Expected a standalone bullet list.")
 
-    num_id = next_id(numbering, "num", "numId", 1)
+    abstract_id = next_id(
+        numbering, "abstractNum", "abstractNumId", 0
+    )
+
+    num_id = next_id(
+        numbering, "num", "numId", 1
+    )
 
     abstract = etree.Element(w_tag("abstractNum"))
     abstract.set(w_tag("abstractNumId"), str(abstract_id))
 
-    etree.SubElement(abstract, w_tag("nsid")).set(w_tag("val"), next_nsid(numbering))
+    etree.SubElement(
+        abstract, w_tag("nsid")
+    ).set(w_tag("val"), next_nsid(numbering))
 
-    etree.SubElement(abstract, w_tag("multiLevelType")).set(
-        w_tag("val"), "hybridMultilevel"
+    etree.SubElement(
+        abstract, w_tag("multiLevelType")
+    ).set(
+        w_tag("val"),
+        "singleLevel"
+        if len(levels) == 1
+        else "hybridMultilevel",
     )
 
     for level in levels:
@@ -132,12 +157,20 @@ def import_list(numbering, levels) -> int:
     instance = etree.Element(w_tag("num"))
     instance.set(w_tag("numId"), str(num_id))
 
-    etree.SubElement(instance, w_tag("abstractNumId")).set(
-        w_tag("val"), str(abstract_id)
+    etree.SubElement(
+        instance, w_tag("abstractNumId")
+    ).set(w_tag("val"), str(abstract_id))
+
+    insert_before(
+        numbering,
+        abstract,
+        {"num", "numIdMacAtCleanup"},
     )
 
-    insert_before(numbering, abstract, {"num", "numIdMacAtCleanup"})
-
-    insert_before(numbering, instance, {"numIdMacAtCleanup"})
+    insert_before(
+        numbering,
+        instance,
+        {"numIdMacAtCleanup"},
+    )
 
     return num_id
