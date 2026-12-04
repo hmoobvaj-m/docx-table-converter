@@ -83,6 +83,13 @@ def main() -> int:
             f"drawings: {table['drawings_in_subtree']}"
         )
 
+        classification = table["classification"]
+
+        print(f"  Classification: {classification['kind']}")
+        print(f"  Strategy: {classification['strategy']}")
+        print(f"  Reason: {classification['reason']}")
+        print("  Manual review required: yes")
+
         for row in table["preview"]:
             print("  " + " | ".join(row))
 

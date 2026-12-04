@@ -1,7 +1,8 @@
-"""Main-document structural and content inventory."""
+"""Main-document inventory and table classification."""
 
 from pathlib import Path
 
+from .classifier import classify_table
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .package import DocxPackage
 
@@ -20,6 +21,7 @@ def table_details(table, number: int) -> dict:
 
     return {
         "number": number,
+        "classification": classify_table(table),
         "rows": len(rows),
         "cells_per_row": [len(row) for row in cells],
         "grid_columns": count(table, "./w:tblGrid/w:gridCol"),
