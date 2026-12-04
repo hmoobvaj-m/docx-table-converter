@@ -275,3 +275,259 @@ def test_existing_numbering_requires_review(source, reference, tmp_path):
         convert(source, reference, output, [1])
 
     assert not output.exists()
+
+
+def add_sap_cover(doc):
+    from docx.enum.style import WD_STYLE_TYPE
+
+    for name in ("Heading2Cover", "Text2Cover"):
+        if name not in doc.styles:
+            doc.styles.add_style(
+                name, WD_STYLE_TYPE.PARAGRAPH
+            )
+
+    table = doc.add_table(rows=1, cols=3)
+
+    metadata, motivation, prerequisites = table.rows[0].cells
+
+    categories = [
+        ("Product", "S/4HANA 2023"),
+        ("Level", "Beginner"),
+        ("Focus", "Sales and Distribution"),
+    ]
+
+    for index, (label, value) in enumerate(categories):
+        if index == 0:
+            p = metadata.paragraphs[0]
+        else:
+            p = metadata.add_paragraph()
+
+        p.style = "Heading2Cover"
+        p.add_run(label)
+
+        metadata.add_paragraph(
+            value, style="Text2Cover"
+        )
+
+        metadata.add_paragraph(
+            style="Text2Cover"
+        )
+
+    p = motivation.paragraphs[0]
+    p.style = "Heading2Cover"
+    p.add_run("MOTIVATION")
+
+    motivation.add_paragraph(
+        "Original motivation.",
+        style="Text2Cover",
+    )
+
+    p = prerequisites.paragraphs[0]
+    p.style = "Heading2Cover"
+    p.add_run("PREREQUISITES")
+
+    prerequisites.add_paragraph(
+        "Original prerequisites.",
+        style="Text2Cover",
+    )
+
+    prerequisites.add_paragraph(
+        "NOTES",
+        style="Heading2Cover",
+    )
+
+    prerequisites.add_paragraph(
+        "Original notes.",
+        style="Text2Cover",
+    )
+
+    return table
+
+
+@pytest.fixture
+def cover_source(tmp_path):
+    path = tmp_path / "cover.docx"
+
+    doc = Document()
+    doc.add_paragraph("Before cover")
+
+    add_sap_cover(doc)
+
+    doc.add_table(
+        rows=1, cols=1
+    ).cell(0, 0).text = "Untouched"
+
+    doc.save(path)
+
+    return path
+
+
+def test_sap_cover_conversion(
+    cover_source, reference, tmp_path
+):
+    output = tmp_path / "converted_cover.docx"
+
+    original = cover_source.read_bytes()
+
+    result = convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert result["converted_tables"] == 1
+    assert result["removed_empty_paragraphs"] == 3
+    assert result["remaining_top_level_tables"] == 1
+    assert cover_source.read_bytes() == original
+
+    doc = Document(output)
+
+    assert [p.text for p in doc.paragraphs] == [
+        "Before cover",
+        "Product",
+        "S/4HANA 2023",
+        "Level",
+        "Beginner",
+        "Focus",
+        "Sales and Distribution",
+        "MOTIVATION",
+        "Original motivation.",
+        "PREREQUISITES",
+        "Original prerequisites.",
+        "NOTES",
+        "Original notes.",
+    ]
+
+    with DocxPackage(output) as package:
+        root = package.xml(DOCUMENT_PART)
+
+        levels = root.xpath(
+            "/w:document/w:body/w:p/w:pPr/"
+            "w:numPr/w:ilvl/@w:val",
+            namespaces=NS,
+        )
+
+        assert levels == [
+            "0", "1",
+            "0", "1",
+            "0", "1",
+        ]
+
+    assert doc.tables[0].cell(0, 0).text == "Untouched"
+
+
+def test_cover_preserves_image_only_paragraph(
+    cover_source, reference, tmp_path
+):
+    doc = Document(cover_source)
+
+    metadata = doc.tables[0].cell(0, 0)
+
+    picture = metadata.paragraphs[2].add_run().add_picture(
+        BytesIO(PNG)
+    )
+
+    picture._inline.docPr.set(
+        "descr", "Original cover icon"
+    )
+
+    doc.save(cover_source)
+
+    output = tmp_path / "cover_with_image.docx"
+
+    result = convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert result["removed_empty_paragraphs"] == 2
+    assert result["media_files_verified"] == 1
+
+    with (
+        DocxPackage(cover_source) as before,
+        DocxPackage(output) as after,
+    ):
+        assert before.media_hashes() == after.media_hashes()
+
+        assert after.xml(DOCUMENT_PART).xpath(
+            "//wp:docPr/@descr",
+            namespaces=NS,
+        ) == ["Original cover icon"]
+
+
+def test_cover_preserves_nonvisual_markup(
+    cover_source, reference, tmp_path
+):
+    doc = Document(cover_source)
+
+    p = doc.tables[0].cell(0, 0).paragraphs[2]
+
+    start = OxmlElement("w:bookmarkStart")
+    start.set(qn("w:id"), "100")
+    start.set(qn("w:name"), "PreservedBookmark")
+
+    end = OxmlElement("w:bookmarkEnd")
+    end.set(qn("w:id"), "100")
+
+    p._p.append(start)
+    p._p.append(end)
+
+    doc.save(cover_source)
+
+    output = tmp_path / "cover_with_bookmark.docx"
+
+    result = convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert result["removed_empty_paragraphs"] == 2
+
+    with DocxPackage(output) as package:
+        root = package.xml(DOCUMENT_PART)
+
+        assert root.xpath(
+            "//w:bookmarkStart/@w:name",
+            namespaces=NS,
+        ) == ["PreservedBookmark"]
+
+        assert root.xpath(
+            "//w:bookmarkEnd/@w:id",
+            namespaces=NS,
+        ) == ["100"]
+
+
+def test_cover_preserves_layout_properties(
+    cover_source, reference, tmp_path
+):
+    doc = Document(cover_source)
+
+    p = doc.tables[0].cell(0, 0).paragraphs[2]
+
+    p.paragraph_format.page_break_before = True
+
+    doc.save(cover_source)
+
+    output = tmp_path / "cover_with_break.docx"
+
+    result = convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert result["removed_empty_paragraphs"] == 2
+
+    with DocxPackage(output) as package:
+        root = package.xml(DOCUMENT_PART)
+
+        assert len(root.xpath(
+            "//w:pPr/w:pageBreakBefore",
+            namespaces=NS,
+        )) == 1

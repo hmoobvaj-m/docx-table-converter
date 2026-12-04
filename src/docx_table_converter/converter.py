@@ -14,6 +14,7 @@ from .classifier import classify_table
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
+from .sap_cover import DROP_PARAGRAPH, plan_cover
 
 RELS_PART = "word/_rels/document.xml.rels"
 NUM_REL = NS["r"] + "/numbering"
@@ -31,18 +32,21 @@ def signature(node):
     )
 
 
-def paragraph_payload(root):
+def paragraph_payload(root, excluded=()):
     return [
         tuple(
             (signature(child), child.tail) for child in p if child.tag != w_tag("pPr")
         )
         for p in root.iter(w_tag("p"))
+        if p not in excluded
     ]
 
 
 def plan_table(table):
-    if classify_table(table)["kind"] != "LABEL_VALUE":
-        raise ValueError("Only confirmed LABEL_VALUE tables are supported.")
+    kind = classify_table(table)["kind"]
+
+    if kind not in {"LABEL_VALUE", "SAP_COVER_PAGE"}:
+        raise ValueError("Only confirmed LABEL_VALUE or SAP_COVER_PAGE tables are supported.")
 
     forbidden = (
         "numPr",
@@ -70,6 +74,9 @@ def plan_table(table):
 
     if table.xpath('.//*[local-name()="AlternateContent"]'):
         raise ValueError("AlternateContent requires manual review.")
+
+    if kind == "SAP_COVER_PAGE":
+        return plan_cover(table)
 
     plan = []
 
@@ -215,7 +222,16 @@ def convert(source, reference, output, selected):
 
         plans = [(tables[i - 1], plan_table(tables[i - 1])) for i in sorted(selected)]
 
-        original_payload = paragraph_payload(root)
+        removed_paragraphs = {
+            paragraph
+            for _, plan in plans
+            for paragraph, level in plan
+            if level == DROP_PARAGRAPH
+        }
+
+        original_payload = paragraph_payload(
+            root, removed_paragraphs
+        )
 
         numbering = package.xml(NUMBERING_PART)
 
@@ -240,7 +256,8 @@ def convert(source, reference, output, selected):
 
         for child in body:
             if child in selected_tables:
-                expected_body.extend(p for p, _ in selected_tables[child])
+                expected_body.extend(p for p, level in selected_tables[child]
+                    if level != DROP_PARAGRAPH)
             else:
                 expected_body.append(child)
 
@@ -251,6 +268,9 @@ def convert(source, reference, output, selected):
             index = body.index(table)
 
             for paragraph, level in plan:
+                if level == DROP_PARAGRAPH:
+                    continue
+
                 apply_list(
                     paragraph,
                     num_id,
@@ -329,6 +349,7 @@ def convert(source, reference, output, selected):
 
     return {
         "converted_tables": len(plans),
+        "removed_empty_paragraphs": len(removed_paragraphs),
         "remaining_top_level_tables": (len(tables) - len(plans)),
         "media_files_verified": len(media),
         "output": str(output),
