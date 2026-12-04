@@ -3,6 +3,7 @@
 from lxml import etree
 
 from .constants import NS, w_tag
+from .sap_layout import classify_sap_layout
 
 METADATA_LABELS = frozenset(
     {
@@ -66,6 +67,11 @@ def has_value(cell) -> bool:
 
 
 def classify_table(table) -> dict:
+    sap_candidate = classify_sap_layout(table)
+
+    if sap_candidate is not None:
+        return sap_candidate
+
     rows = xpath(table, "./w:tr")
     cells = [xpath(row, "./w:tc") for row in rows]
 
