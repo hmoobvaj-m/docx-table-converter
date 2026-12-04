@@ -11,6 +11,7 @@ from zipfile import BadZipFile, ZipFile
 from lxml import etree
 
 from .classifier import classify_table
+from .cover_layout import normalize_cover
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
@@ -189,7 +190,14 @@ def dump(root):
     )
 
 
-def convert(source, reference, output, selected):
+def convert(
+    source,
+    reference,
+    output,
+    selected,
+    *,
+    normalize_cover_layout=False,
+):
     source, reference, output = map(Path, (source, reference, output))
 
     if output.exists() or output.resolve() in {
@@ -289,6 +297,13 @@ def convert(source, reference, output, selected):
         if [signature(node) for node in existing_nodes] != original_numbering:
             raise ValueError("Existing numbering changed unexpectedly.")
 
+        layout_report = {}
+
+        if normalize_cover_layout:
+            layout_report = normalize_cover(root)
+
+        expected_payload = paragraph_payload(root)
+
         changes = {
             DOCUMENT_PART: dump(root),
             NUMBERING_PART: dump(numbering),
@@ -332,7 +347,7 @@ def convert(source, reference, output, selected):
                 if candidate.media_hashes() != media:
                     raise ValueError("Media integrity check failed.")
 
-                if paragraph_payload(candidate.xml(DOCUMENT_PART)) != original_payload:
+                if paragraph_payload(candidate.xml(DOCUMENT_PART)) != expected_payload:
                     raise ValueError("Saved paragraph content changed.")
 
                 for name, data in changes.items():
@@ -349,6 +364,7 @@ def convert(source, reference, output, selected):
 
     return {
         "converted_tables": len(plans),
+        **layout_report,
         "removed_empty_paragraphs": len(removed_paragraphs),
         "remaining_top_level_tables": (len(tables) - len(plans)),
         "media_files_verified": len(media),
@@ -383,6 +399,12 @@ def main():
         type=int,
     )
 
+    parser.add_argument(
+        "--normalize-cover",
+        action="store_true",
+        help="Normalize a recognized SAP floating cover layout",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -391,6 +413,7 @@ def main():
             args.reference,
             args.output,
             args.tables,
+            normalize_cover_layout=args.normalize_cover,
         )
 
     except (

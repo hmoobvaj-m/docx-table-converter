@@ -531,3 +531,80 @@ def test_cover_preserves_layout_properties(
             "//w:pPr/w:pageBreakBefore",
             namespaces=NS,
         )) == 1
+
+
+def test_cover_normalization_integration(
+    cover_source, reference, tmp_path, monkeypatch
+):
+    from docx_table_converter import converter
+    from docx_table_converter.constants import w_tag
+
+    calls = []
+
+    def mock_normalize(root):
+        calls.append(True)
+
+        body = root.find(w_tag("body"))
+
+        paragraph = etree.Element(w_tag("p"))
+        run = etree.SubElement(paragraph, w_tag("r"))
+
+        etree.SubElement(
+            run, w_tag("t")
+        ).text = "Normalization integration marker"
+
+        body.insert(0, paragraph)
+
+        return {"cover_shapes_normalized": 2}
+
+    monkeypatch.setattr(
+        converter,
+        "normalize_cover",
+        mock_normalize,
+    )
+
+    output = tmp_path / "normalized.docx"
+
+    result = converter.convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+        normalize_cover_layout=True,
+    )
+
+    assert calls == [True]
+    assert result["cover_shapes_normalized"] == 2
+
+    assert Document(output).paragraphs[0].text == (
+        "Normalization integration marker"
+    )
+
+
+def test_cover_normalization_disabled_by_default(
+    cover_source, reference, tmp_path, monkeypatch
+):
+    from docx_table_converter import converter
+
+    def unexpected_normalization(root):
+        pytest.fail(
+            "Normalization must not execute by default."
+        )
+
+    monkeypatch.setattr(
+        converter,
+        "normalize_cover",
+        unexpected_normalization,
+    )
+
+    output = tmp_path / "standard.docx"
+
+    result = converter.convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert output.exists()
+    assert "cover_shapes_normalized" not in result
