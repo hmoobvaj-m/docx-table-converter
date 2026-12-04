@@ -1,0 +1,1 @@
+"""Accessibility-focused DOCX analysis and transformation."""

@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Document processing
+input/*
+output/*
+reports/*
+references/*
+tests/fixtures/*
+
+# Preserve directory structure
+!input/.gitkeep
+!output/.gitkeep
+!reports/.gitkeep
+!references/.gitkeep
+!tests/fixtures/.gitkeep
+
+# Proprietary Word documents
+*.docx
+*.docm
+*.doc
+
+# Microsoft Word temporary files
+~$*.docx
+
+# Environment variables
+.env
+.env.*
+
+# Operating system
+.DS_Store
+Thumbs.db
