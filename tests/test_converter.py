@@ -591,14 +591,6 @@ def test_cover_normalization_disabled_by_default(
     assert "cover_shapes_normalized" not in result
 
 
-
-
-
-
-
-
-
-
 def add_instructional_table(doc, width=3):
     from docx.enum.style import WD_STYLE_TYPE
 
@@ -1183,3 +1175,114 @@ def test_pagination_rejects_remaining_tables(cover_source, reference, tmp_path):
         )
 
     assert not output.exists()
+
+
+def test_formatting_integration(cover_source, reference, tmp_path):
+    from zipfile import ZipFile
+
+    from docx_table_converter.converter import signature
+    from docx_table_converter.formatting import STYLES_PART
+
+    # Create an independent reference fixture.
+    formatted_reference = tmp_path / "formatting_reference.docx"
+
+    reference_styles = f"""
+        <w:styles xmlns:w="{NS['w']}">
+            <w:docDefaults>
+                <w:rPrDefault>
+                    <w:rPr>
+                        <w:sz w:val="24"/>
+                        <w:szCs w:val="24"/>
+                    </w:rPr>
+                </w:rPrDefault>
+                <w:pPrDefault>
+                    <w:pPr>
+                        <w:spacing
+                            w:after="160"
+                            w:line="278"
+                            w:lineRule="auto"/>
+                    </w:pPr>
+                </w:pPrDefault>
+            </w:docDefaults>
+
+            <w:style
+                w:type="paragraph"
+                w:styleId="Normal">
+                <w:rPr>
+                    <w:rFonts
+                        w:ascii="Arial"
+                        w:hAnsi="Arial"/>
+                </w:rPr>
+            </w:style>
+
+            <w:style
+                w:type="paragraph"
+                w:styleId="ListParagraph">
+                <w:basedOn w:val="Normal"/>
+                <w:pPr>
+                    <w:contextualSpacing/>
+                </w:pPr>
+            </w:style>
+        </w:styles>
+    """.encode()
+
+    original_reference = reference.read_bytes()
+
+    with (
+        ZipFile(reference) as source_archive,
+        ZipFile(formatted_reference, "w") as target_archive,
+    ):
+        for info in source_archive.infolist():
+            data = (
+                reference_styles
+                if info.filename == STYLES_PART
+                else source_archive.read(info.filename)
+            )
+
+            target_archive.writestr(info, data)
+
+    output = tmp_path / "formatted.docx"
+
+    result = convert(
+        cover_source,
+        formatted_reference,
+        output,
+        [1],
+        normalize_list_formatting=True,
+    )
+
+    assert result["formatted_list_paragraphs"] == 6
+    assert result["skipped_list_paragraphs"] == 0
+
+    assert reference.read_bytes() == original_reference
+
+    style_id = result["list_style_id"]
+
+    with (
+        DocxPackage(cover_source) as before,
+        DocxPackage(output) as after,
+    ):
+        old_styles = before.xml(STYLES_PART)
+        new_styles = after.xml(STYLES_PART)
+
+        old_definitions = old_styles.findall(qn("w:style"))
+        new_definitions = new_styles.findall(qn("w:style"))
+
+        assert len(new_definitions) == len(old_definitions) + 1
+
+        assert [signature(node) for node in old_definitions] == [
+            signature(node) for node in new_definitions[:-1]
+        ]
+
+        root = after.xml(DOCUMENT_PART)
+
+        numbered_styles = root.xpath(
+            "//w:p[w:pPr/w:numPr]/" "w:pPr/w:pStyle/@w:val",
+            namespaces=NS,
+        )
+
+        assert numbered_styles == [style_id] * 6
+
+        assert before.media_hashes() == after.media_hashes()
+
+    assert len(Document(output).tables) == 1

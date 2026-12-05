@@ -26,6 +26,10 @@ from .cover_layout import normalize_cover
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
+from .formatting import (
+    STYLES_PART,
+    normalize_generated_lists,
+)
 from .pagination import normalize_pagination
 from .sap_cover import DROP_PARAGRAPH, plan_cover
 
@@ -64,26 +68,31 @@ def plan_table(table):
         "SAP_INSTRUCTIONAL_LAYOUT",
         "SAP_SECTION_LAYOUT",
     }:
-        raise ValueError(
-            "Unsupported table conversion strategy."
-        )
+        raise ValueError("Unsupported table conversion strategy.")
 
     forbidden = (
-        "numPr", "sectPr", "framePr",
-        "ins", "del", "moveFrom", "moveTo",
-        "pPrChange", "rPrChange", "tblPrChange",
-        "trPrChange", "tcPrChange",
-        "cellIns", "cellDel", "cellMerge",
-        "sdt", "customXml", "object",
+        "numPr",
+        "sectPr",
+        "framePr",
+        "ins",
+        "del",
+        "moveFrom",
+        "moveTo",
+        "pPrChange",
+        "rPrChange",
+        "tblPrChange",
+        "trPrChange",
+        "tcPrChange",
+        "cellIns",
+        "cellDel",
+        "cellMerge",
+        "sdt",
+        "customXml",
+        "object",
     )
 
-    if any(
-        table.find(f".//{w_tag(tag)}") is not None
-        for tag in forbidden
-    ):
-        raise ValueError(
-            "Existing numbering or unsupported revision/content markup."
-        )
+    if any(table.find(f".//{w_tag(tag)}") is not None for tag in forbidden):
+        raise ValueError("Existing numbering or unsupported revision/content markup.")
 
     if kind == "SAP_INSTRUCTIONAL_LAYOUT":
         return plan_instructional(table)
@@ -91,12 +100,8 @@ def plan_table(table):
     if kind == "SAP_SECTION_LAYOUT":
         return plan_section(table)
 
-    if table.xpath(
-        './/*[local-name()="AlternateContent"]'
-    ):
-        raise ValueError(
-            "AlternateContent requires manual review."
-        )
+    if table.xpath('.//*[local-name()="AlternateContent"]'):
+        raise ValueError("AlternateContent requires manual review.")
 
     if kind == "SAP_COVER_PAGE":
         return plan_cover(table)
@@ -106,19 +111,12 @@ def plan_table(table):
     for row in table.findall(w_tag("tr")):
         label, value = row.findall(w_tag("tc"))
 
-        plan.append(
-            (label.find(w_tag("p")), 0)
-        )
+        plan.append((label.find(w_tag("p")), 0))
 
         for paragraph in value.findall(w_tag("p")):
-            has_content = any(
-                child.tag != w_tag("pPr")
-                for child in paragraph
-            )
+            has_content = any(child.tag != w_tag("pPr") for child in paragraph)
 
-            plan.append(
-                (paragraph, 1 if has_content else None)
-            )
+            plan.append((paragraph, 1 if has_content else None))
 
     return plan
 
@@ -226,6 +224,7 @@ def convert(
     *,
     normalize_cover_layout=False,
     normalize_pagination_layout=False,
+    normalize_list_formatting=False,
 ):
     source, reference, output = map(Path, (source, reference, output))
 
@@ -266,9 +265,7 @@ def convert(
             if level == DROP_PARAGRAPH
         }
 
-        original_payload = paragraph_payload(
-            root, removed_paragraphs
-        )
+        original_payload = paragraph_payload(root, removed_paragraphs)
 
         numbering = package.xml(NUMBERING_PART)
 
@@ -293,8 +290,9 @@ def convert(
 
         for child in body:
             if child in selected_tables:
-                expected_body.extend(p for p, level in selected_tables[child]
-                    if level != DROP_PARAGRAPH)
+                expected_body.extend(
+                    p for p, level in selected_tables[child] if level != DROP_PARAGRAPH
+                )
             else:
                 expected_body.append(child)
 
@@ -302,21 +300,13 @@ def convert(
         section_groups = [
             employee_group(table)
             for table, _ in plans
-            if classify_table(table)["kind"]
-            == "SAP_SECTION_LAYOUT"
+            if classify_table(table)["kind"] == "SAP_SECTION_LAYOUT"
         ]
 
         for table, plan in plans:
-            instructional = (
-                classify_table(table)["kind"]
-                == "SAP_INSTRUCTIONAL_LAYOUT"
-            )
+            instructional = classify_table(table)["kind"] == "SAP_INSTRUCTIONAL_LAYOUT"
 
-            table_levels = (
-                standalone_bullet_levels(levels)
-                if instructional
-                else levels
-            )
+            table_levels = standalone_bullet_levels(levels) if instructional else levels
 
             num_id = None
 
@@ -328,9 +318,7 @@ def convert(
 
                 if level is not None:
                     if num_id is None:
-                        num_id = import_list(
-                            numbering, table_levels
-                        )
+                        num_id = import_list(numbering, table_levels)
 
                     apply_list(
                         paragraph,
@@ -376,9 +364,40 @@ def convert(
             )
 
         if normalize_pagination_layout:
-            layout_report.update(
-                normalize_pagination(root)
+            layout_report.update(normalize_pagination(root))
+
+        formatted_styles = None
+
+        if normalize_list_formatting:
+            original_ids = {
+                node.get(w_tag("numId"))
+                for node in existing_nodes
+                if node.tag == w_tag("num")
+            }
+
+            generated_ids = {
+                node.get(w_tag("numId")) for node in numbering.findall(w_tag("num"))
+            } - original_ids
+
+            styles = package.xml(STYLES_PART)
+
+            with DocxPackage(reference) as reference_package:
+                reference_styles = reference_package.xml(STYLES_PART)
+
+            formatting_report = normalize_generated_lists(
+                root,
+                styles,
+                reference_styles,
+                generated_ids,
             )
+
+            layout_report.update(formatting_report)
+
+            if formatting_report["formatted_list_paragraphs"]:
+                formatted_styles = dump(styles)
+
+                # This is now an explicitly modified package part.
+                untouched.pop(STYLES_PART, None)
 
         expected_payload = paragraph_payload(root)
 
@@ -386,6 +405,9 @@ def convert(
             DOCUMENT_PART: dump(root),
             NUMBERING_PART: dump(numbering),
         }
+
+        if formatted_styles is not None:
+            changes[STYLES_PART] = formatted_styles
 
         output.parent.mkdir(
             parents=True,
@@ -489,6 +511,12 @@ def main():
         help="Normalize recognized SAP section page breaks",
     )
 
+    parser.add_argument(
+        "--normalize-formatting",
+        action="store_true",
+        help="Apply approved reference list formatting",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -499,6 +527,7 @@ def main():
             args.tables,
             normalize_cover_layout=args.normalize_cover,
             normalize_pagination_layout=args.normalize_pagination,
+            normalize_list_formatting=args.normalize_formatting,
         )
 
     except (
@@ -522,3 +551,96 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_formatting_integration(cover_source, reference, tmp_path):
+    from docx_table_converter.constants import w_tag
+    from docx_table_converter.formatting import STYLES_PART
+
+    with ZipFile(reference) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+
+    parts[STYLES_PART] = f"""
+        <w:styles xmlns:w="{NS['w']}">
+            <w:docDefaults>
+                <w:rPrDefault>
+                    <w:rPr>
+                        <w:sz w:val="24"/>
+                        <w:szCs w:val="24"/>
+                    </w:rPr>
+                </w:rPrDefault>
+                <w:pPrDefault>
+                    <w:pPr>
+                        <w:spacing w:after="160"
+                            w:line="278"
+                            w:lineRule="auto"/>
+                    </w:pPr>
+                </w:pPrDefault>
+            </w:docDefaults>
+
+            <w:style w:type="paragraph"
+                w:styleId="Normal">
+                <w:rPr>
+                    <w:rFonts w:ascii="Arial"
+                        w:hAnsi="Arial"/>
+                </w:rPr>
+            </w:style>
+
+            <w:style w:type="paragraph"
+                w:styleId="ListParagraph">
+                <w:basedOn w:val="Normal"/>
+                <w:pPr>
+                    <w:contextualSpacing/>
+                </w:pPr>
+            </w:style>
+        </w:styles>
+    """.encode()
+
+    with ZipFile(reference, "w") as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+
+    output = tmp_path / "formatted.docx"
+
+    result = convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+        normalize_list_formatting=True,
+    )
+
+    assert result["formatted_list_paragraphs"] == 6
+    assert result["skipped_list_paragraphs"] == 0
+
+    style_id = result["list_style_id"]
+
+    with (
+        DocxPackage(cover_source) as before,
+        DocxPackage(output) as after,
+    ):
+        old_styles = before.xml(STYLES_PART)
+        new_styles = after.xml(STYLES_PART)
+
+        old_definitions = old_styles.findall(w_tag("style"))
+
+        new_definitions = new_styles.findall(w_tag("style"))
+
+        assert len(new_definitions) == (len(old_definitions) + 1)
+
+        assert [signature(node) for node in old_definitions] == [
+            signature(node) for node in new_definitions[:-1]
+        ]
+
+        root = after.xml(DOCUMENT_PART)
+
+        numbered_styles = root.xpath(
+            "//w:p[w:pPr/w:numPr]/" "w:pPr/w:pStyle/@w:val",
+            namespaces=NS,
+        )
+
+        assert numbered_styles == [style_id] * 6
+
+        assert before.media_hashes() == after.media_hashes()
+
+    assert len(Document(output).tables) == 1
