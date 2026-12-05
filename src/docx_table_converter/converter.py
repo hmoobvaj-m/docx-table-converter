@@ -539,11 +539,17 @@ def main(argv=None, *, prog=None):
         type=Path,
     )
 
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument(
         "--tables",
-        required=True,
+        required=False,
         nargs="+",
         type=int,
+    )
+    selection.add_argument(
+        "--profile",
+        choices=("sap-case-study",),
+        help="Select and validate a recognized SAP case study automatically",
     )
 
     parser.add_argument(
@@ -586,6 +592,66 @@ def main(argv=None, *, prog=None):
         parser.prog = prog
 
     args = parser.parse_args(argv)
+
+    if args.profile is not None:
+        from zipfile import BadZipFile
+        from lxml.etree import XMLSyntaxError
+        from .profiles import ProfileValidationError, run_profile
+
+        if any((
+            args.normalize_cover,
+            args.normalize_pagination,
+            args.normalize_formatting,
+            args.normalize_multiline_lists,
+            args.normalize_sections,
+            args.update_toc,
+        )):
+            parser.error(
+                "--profile cannot be combined with "
+                "manual normalization flags"
+            )
+
+        try:
+            result = run_profile(
+                args.source,
+                args.reference,
+                args.output,
+                profile=args.profile,
+            )
+
+        except ProfileValidationError as exc:
+            parser.exit(
+                1,
+                f"Validation failed: {exc}\n",
+            )
+
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            BadZipFile,
+            XMLSyntaxError,
+        ) as exc:
+            parser.exit(
+                2,
+                f"Profile conversion error: {exc}\n",
+            )
+
+        print(f"Profile: {args.profile}")
+        print(f"Converted tables: {len(result['tables'])}")
+        print(f"Validation: {result['validation']['counts']}")
+
+        for check in result["validation"]["checks"]:
+            if check["status"] == "REVIEW":
+                print(f"REVIEW: {check['name']}")
+
+        print(f"Output: {result['output']}")
+        print(
+            "Integrity checks passed; "
+            "visual and screen-reader review required."
+        )
+
+        return 0
 
     try:
         report = convert(
