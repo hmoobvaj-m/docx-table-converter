@@ -1,0 +1,968 @@
+"""Read-only preservation and structural checks for converter output."""
+
+import argparse
+import json
+import posixpath
+from collections import Counter
+from pathlib import Path
+from zipfile import BadZipFile
+
+from lxml import etree
+
+from .constants import DOCUMENT_PART, NUMBERING_PART, NS, w_tag
+from .package import DocxPackage
+
+
+STYLES = "word/styles.xml"
+RELS = "word/_rels/document.xml.rels"
+
+REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+DECOR = "{http://schemas.microsoft.com/office/drawing/2017/decorative}decorative"
+
+OLD_TOC = r'TOC \o "1-3" \h \z \u'
+NEW_TOC = r'TOC \o "2-2" \h \z'
+
+
+def xp(node, expression):
+    return node.xpath(
+        expression,
+        namespaces={**NS, "mc": MC},
+    )
+
+
+def sig(node):
+    """Compare meaningful XML independently of prefix serialization."""
+
+    return (
+        node.tag,
+        tuple(sorted(node.attrib.items())),
+        (
+            node.text
+            if not len(node) or (node.text or "").strip()
+            else None
+        ),
+        tuple(sig(child) for child in node),
+    )
+
+
+def normalized_text(value):
+    return " ".join((value or "").split())
+
+
+def inside(node, wrappers):
+    return any(
+        parent in wrappers
+        for parent in node.iterancestors()
+    )
+
+
+def cover_wrappers(body):
+    """Recognize only the two known SAP floating cover rectangles."""
+
+    matches = {}
+
+    for p in body:
+        if (
+            p.tag != w_tag("p")
+            or xp(p, "./w:pPr/w:pStyle")
+        ):
+            break
+
+        for wrapper in xp(
+            p, "./w:r/mc:AlternateContent"
+        ):
+            anchors = xp(
+                wrapper,
+                "./mc:Choice/w:drawing/wp:anchor",
+            )
+
+            rects = xp(
+                wrapper,
+                "./mc:Fallback/w:pict/v:rect",
+            )
+
+            if len(anchors) != 1 or len(rects) != 1:
+                continue
+
+            anchor, rect = anchors[0], rects[0]
+
+            names = xp(anchor, "./wp:docPr/@name")
+
+            if names not in (
+                ["Rectangle 2"],
+                ["Rectangle 3"],
+            ):
+                continue
+
+            name = names[0]
+
+            color = {
+                "Rectangle 2": "#d8d8d8",
+                "Rectangle 3": "#943634",
+            }[name]
+
+            primary = xp(anchor, ".//w:t/text()")
+            fallback = xp(rect, ".//w:t/text()")
+
+            if (
+                name in matches
+                or len(wrapper) != 2
+                or len(xp(wrapper, ".//w:drawing")) != 1
+                or len(xp(wrapper, ".//w:pict")) != 1
+                or rect.get("fillcolor") != color
+                or rect.get("id") != name
+                or xp(
+                    anchor, ".//a:graphicData/@uri"
+                ) != [WPS]
+                or xp(
+                    anchor, ".//a:prstGeom/@prst"
+                ) != ["rect"]
+                or primary != fallback
+                or (
+                    name == "Rectangle 2"
+                    and not any(t.strip() for t in primary)
+                )
+                or (
+                    name == "Rectangle 3"
+                    and any(t.strip() for t in primary)
+                )
+                or xp(
+                    wrapper,
+                    ".//@r:* | .//@descr | .//@title | .//@alt",
+                )
+                or xp(
+                    wrapper,
+                    ".//w:fldChar | .//w:instrText | "
+                    ".//w:bookmarkStart | .//w:bookmarkEnd | "
+                    ".//w:sym | .//w:hyperlink | "
+                    ".//w:object | .//w:fldSimple | "
+                    ".//w:numPr",
+                )
+            ):
+                raise ValueError(
+                    "Unverified SAP cover rectangle."
+                )
+
+            matches[name] = wrapper
+
+    if matches and set(matches) != {
+        "Rectangle 2",
+        "Rectangle 3",
+    }:
+        raise ValueError(
+            "Incomplete SAP cover rectangle pair."
+        )
+
+    return set(matches.values())
+
+
+def reading_sequence(body, cover):
+    """Compare the relative order of text and embedded objects."""
+
+    result = []
+
+    for node in xp(
+        body,
+        ".//w:t | .//wp:inline | .//wp:anchor | "
+        ".//w:pict | .//w:sym",
+    ):
+        if node.tag == w_tag("t"):
+            if inside(node, cover) and xp(
+                node, "ancestor::mc:Fallback"
+            ):
+                continue
+
+            value = normalized_text(node.text)
+
+            if value:
+                result.append(("text", value))
+
+        elif not inside(node, cover):
+            result.append(("object", sig(node)))
+
+    return result
+
+
+def text_sequence(body, cover):
+    values = []
+
+    for node in xp(body, ".//w:t"):
+        if inside(node, cover) and xp(
+            node, "ancestor::mc:Fallback"
+        ):
+            continue
+
+        value = normalized_text(node.text)
+
+        if value:
+            values.append(value)
+
+    return values
+
+
+def elements(body, expression, excluded=()):
+    return [
+        sig(node)
+        for node in xp(body, expression)
+        if not inside(node, excluded)
+    ]
+
+
+def additions_only(old, new, allowed):
+    """Permit new definitions while preserving existing ones."""
+
+    if old.tag != new.tag or old.attrib != new.attrib:
+        return False
+
+    expected = iter(map(sig, old))
+    current = next(expected, None)
+
+    for child in new:
+        if sig(child) == current:
+            current = next(expected, None)
+
+        elif child.tag not in allowed:
+            return False
+
+    return current is None
+
+
+def unique_index(nodes, attribute):
+    values = [
+        node.get(attribute)
+        for node in nodes
+    ]
+
+    if (
+        None in values
+        or len(values) != len(set(values))
+    ):
+        return None
+
+    return dict(zip(values, nodes))
+
+
+def valid_lists(body, numbering):
+    nums = unique_index(
+        numbering.findall(w_tag("num")),
+        w_tag("numId"),
+    )
+
+    abstracts = unique_index(
+        numbering.findall(w_tag("abstractNum")),
+        w_tag("abstractNumId"),
+    )
+
+    if nums is None or abstracts is None:
+        return False
+
+    for num in nums.values():
+        refs = xp(num, "./w:abstractNumId/@w:val")
+
+        if len(refs) != 1 or refs[0] not in abstracts:
+            return False
+
+    for props in xp(body, ".//w:pPr/w:numPr"):
+        ids = xp(props, "./w:numId/@w:val")
+
+        levels = (
+            xp(props, "./w:ilvl/@w:val")
+            or ["0"]
+        )
+
+        if len(ids) != 1 or len(levels) != 1:
+            return False
+
+        if ids == ["0"]:
+            continue
+
+        num = nums.get(ids[0])
+
+        if num is None:
+            return False
+
+        abstract = abstracts[
+            xp(num, "./w:abstractNumId/@w:val")[0]
+        ]
+
+        available = (
+            xp(abstract, "./w:lvl/@w:ilvl")
+            + xp(num, "./w:lvlOverride/w:lvl/@w:ilvl")
+        )
+
+        if levels[0] not in available:
+            return False
+
+    return True
+
+
+def valid_bookmarks(body):
+    starts = xp(body, ".//w:bookmarkStart/@w:id")
+    ends = xp(body, ".//w:bookmarkEnd/@w:id")
+    names = xp(body, ".//w:bookmarkStart/@w:name")
+
+    return (
+        len(starts) == len(set(starts)) == len(names)
+        and Counter(starts) == Counter(ends)
+        and all(
+            anchor in names
+            for anchor in xp(
+                body, ".//w:hyperlink/@w:anchor"
+            )
+        )
+    )
+
+
+def valid_relationships(package, body):
+    refs = set(
+        xp(
+            body,
+            ".//@r:embed | .//@r:link | .//@r:id",
+        )
+    )
+
+    if not refs:
+        return True
+
+    if RELS not in package.parts:
+        return False
+
+    relations = unique_index(
+        package.xml(RELS).findall(
+            f"{{{REL_NS}}}Relationship"
+        ),
+        "Id",
+    )
+
+    if relations is None or not refs <= relations.keys():
+        return False
+
+    for key in refs:
+        relation = relations[key]
+        target = relation.get("Target")
+
+        if not target:
+            return False
+
+        if relation.get("TargetMode") != "External":
+            path = (
+                target.lstrip("/")
+                if target.startswith("/")
+                else posixpath.normpath(
+                    posixpath.join("word", target)
+                )
+            )
+
+            if path not in package.parts:
+                return False
+
+    return True
+
+
+def toc_field(body):
+    """Inspect complex field boundaries without using the converter."""
+
+    stack, tocs = [], []
+
+    for node in xp(
+        body,
+        ".//w:fldChar | .//w:instrText | .//w:hyperlink",
+    ):
+        if node.tag == w_tag("fldChar"):
+            kind = node.get(w_tag("fldCharType"))
+
+            if kind == "begin":
+                stack.append({
+                    "begin": node,
+                    "code": [],
+                    "links": [],
+                    "separate": False,
+                })
+
+            elif (
+                kind == "separate"
+                and stack
+                and not stack[-1]["separate"]
+            ):
+                stack[-1]["separate"] = True
+
+            elif kind == "end" and stack:
+                field = stack.pop()
+
+                code = "".join(
+                    n.text or ""
+                    for n in field["code"]
+                ).strip()
+
+                if code.split()[:1] == ["TOC"]:
+                    tocs.append(field)
+
+            else:
+                raise ValueError(
+                    "Invalid complex field boundaries."
+                )
+
+        elif node.tag == w_tag("instrText"):
+            if not stack or stack[-1]["separate"]:
+                raise ValueError(
+                    "Invalid field instruction position."
+                )
+
+            stack[-1]["code"].append(node)
+
+        elif stack and stack[-1]["separate"]:
+            stack[-1]["links"].append(
+                node.get(w_tag("anchor"))
+            )
+
+    if stack:
+        raise ValueError("Unclosed complex field.")
+
+    return tocs
+
+
+def field_stream(body, toc=None):
+    """Ignore only the authorized TOC instruction and dirty flag."""
+
+    stream = []
+
+    for node in xp(
+        body, ".//w:fldChar | .//w:instrText"
+    ):
+        tag, attrs, text, children = sig(node)
+
+        if toc is not None and node is toc["begin"]:
+            attrs = tuple(
+                (k, v)
+                for k, v in attrs
+                if k != w_tag("dirty")
+            )
+
+        if (
+            toc is not None
+            and len(toc["code"]) == 1
+            and node is toc["code"][0]
+        ):
+            text = NEW_TOC
+
+            attrs = tuple(
+                (k, v)
+                for k, v in attrs
+                if k != (
+                    "{http://www.w3.org/XML/1998/namespace}space"
+                )
+            )
+
+        stream.append(
+            (tag, attrs, text, children)
+        )
+
+    return stream
+
+
+def sap_toc_valid(body, styles, toc):
+    titles = xp(
+        body,
+        "./w:p[w:pPr/w:pStyle[@w:val='Heading1']]",
+    )
+
+    headings = xp(
+        body,
+        "./w:p[w:pPr/w:pStyle[@w:val='Heading2']]",
+    )
+
+    if (
+        len(titles) != 1
+        or titles[0] is not body[0]
+        or not headings
+    ):
+        return False
+
+    if (
+        not toc["separate"]
+        or len(toc["code"]) != 1
+        or toc["code"][0].text.strip() != NEW_TOC
+    ):
+        return False
+
+    if (
+        toc["begin"].get(w_tag("dirty"))
+        not in ("1", "true", "on")
+        or toc["begin"].get(w_tag("fldLock"), "0")
+        not in ("0", "false", "off")
+    ):
+        return False
+
+    if (
+        len(toc["links"]) != len(headings)
+        or len(set(toc["links"])) != len(headings)
+    ):
+        return False
+
+    counts = Counter(
+        xp(body, ".//w:bookmarkStart/@w:name")
+    )
+
+    for level, paragraphs in enumerate(
+        (titles, headings)
+    ):
+        if xp(
+            styles,
+            f"./w:style[@w:styleId='Heading{level + 1}']"
+            "/w:pPr/w:outlineLvl/@w:val",
+        ) != [str(level)]:
+            return False
+
+        if any(
+            xp(
+                p, "./w:pPr/w:outlineLvl/@w:val"
+            ) not in ([], [str(level)])
+            for p in paragraphs
+        ):
+            return False
+
+    return all(
+        anchor
+        and counts[anchor] == 1
+        and anchor in xp(
+            p, ".//w:bookmarkStart/@w:name"
+        )
+        for anchor, p in zip(
+            toc["links"], headings
+        )
+    )
+
+
+def alt_inventory(body):
+    """Report missing-description candidates without generating alt text."""
+
+    missing = []
+    described = decorative = 0
+
+    for node in xp(body, ".//wp:docPr"):
+        if any(
+            c.get("val") in ("1", "true")
+            for c in node.iter(DECOR)
+        ):
+            decorative += 1
+
+        elif (node.get("descr") or "").strip():
+            described += 1
+
+        else:
+            missing.append({
+                "type": "DrawingML",
+                "id": node.get("id"),
+                "name": node.get("name"),
+            })
+
+    for pict in xp(body, ".//w:pict"):
+        if xp(
+            pict,
+            "ancestor::mc:Fallback/"
+            "parent::mc:AlternateContent/"
+            "mc:Choice//w:drawing",
+        ):
+            continue
+
+        if any(
+            (c.get("alt") or "").strip()
+            for c in pict.iterdescendants()
+        ):
+            described += 1
+
+        else:
+            missing.append({
+                "type": "VML",
+                "location": (
+                    pict.getroottree().getpath(pict)
+                ),
+            })
+
+    return {
+        "described": described,
+        "declared_decorative": decorative,
+        "missing_description_candidates": missing,
+    }
+
+
+def validate(
+    source,
+    converted,
+    *,
+    sap_cover=False,
+    sap_toc=False,
+):
+    checks = []
+
+    def check(name, passed, detail=None):
+        checks.append({
+            "name": name,
+            "status": "PASS" if passed else "FAIL",
+            "detail": detail,
+        })
+
+    def review(name, detail):
+        checks.append({
+            "name": name,
+            "status": "REVIEW",
+            "detail": detail,
+        })
+
+    with (
+        DocxPackage(source) as before,
+        DocxPackage(converted) as after,
+    ):
+        old = before.xml(DOCUMENT_PART).find(
+            w_tag("body")
+        )
+
+        new = after.xml(DOCUMENT_PART).find(
+            w_tag("body")
+        )
+
+        if old is None or new is None:
+            raise ValueError("Missing document body.")
+
+        check(
+            "ZIP integrity",
+            before.archive.testzip() is None
+            and after.archive.testzip() is None,
+        )
+
+        old_parts = set(before.parts)
+        new_parts = set(after.parts)
+
+        check(
+            "Package part inventory",
+            old_parts == new_parts,
+            {
+                "added": sorted(new_parts - old_parts),
+                "removed": sorted(old_parts - new_parts),
+            },
+        )
+
+        mutable = {
+            DOCUMENT_PART,
+            STYLES,
+            NUMBERING_PART,
+        }
+
+        unexpected = sorted(
+            p
+            for p in (old_parts & new_parts) - mutable
+            if before.digest(p) != after.digest(p)
+        )
+
+        check(
+            "Unrelated package parts",
+            not unexpected,
+            unexpected,
+        )
+
+        check(
+            "Media hashes",
+            before.media_hashes() == after.media_hashes(),
+            {
+                "source": len(before.media_hashes()),
+                "converted": len(after.media_hashes()),
+            },
+        )
+
+        for part, tags in (
+            (STYLES, {w_tag("style")}),
+            (
+                NUMBERING_PART,
+                {
+                    w_tag("abstractNum"),
+                    w_tag("num"),
+                },
+            ),
+        ):
+            if part in old_parts and part in new_parts:
+                check(
+                    f"Existing {part} definitions",
+                    additions_only(
+                        before.xml(part),
+                        after.xml(part),
+                        tags,
+                    ),
+                )
+
+            else:
+                check(
+                    f"Existing {part} definitions",
+                    False,
+                    "Required for this validator profile.",
+                )
+
+        cover = (
+            cover_wrappers(old)
+            if sap_cover
+            else set()
+        )
+
+        check(
+            "Text node sequence (whitespace-normalized)",
+            text_sequence(old, cover)
+            == text_sequence(new, ()),
+            {
+                "authorized_cover_wrappers": len(cover),
+            },
+        )
+
+        expressions = (
+            (
+                "Drawings",
+                ".//wp:inline | .//wp:anchor",
+            ),
+            ("Legacy pictures", ".//w:pict"),
+            ("Symbols", ".//w:sym"),
+            ("Hyperlinks", ".//w:hyperlink"),
+            ("Bookmark starts", ".//w:bookmarkStart"),
+            ("Bookmark ends", ".//w:bookmarkEnd"),
+            ("Section properties", ".//w:sectPr"),
+            ("Simple fields", ".//w:fldSimple"),
+        )
+
+        for name, expression in expressions:
+            left = elements(old, expression, cover)
+            right = elements(new, expression)
+
+            check(
+                name,
+                left == right,
+                {
+                    "expected": len(left),
+                    "actual": len(right),
+                },
+            )
+
+        check(
+            "Text and object sequence",
+            reading_sequence(old, cover)
+            == reading_sequence(new, ()),
+        )
+
+        check(
+            "Bookmark references",
+            valid_bookmarks(new),
+        )
+
+        check(
+            "Document relationship references",
+            valid_relationships(after, new),
+        )
+
+        old_tocs = toc_field(old)
+        new_tocs = toc_field(new)
+
+        if sap_toc:
+            pair = (
+                len(old_tocs) == len(new_tocs) == 1
+                and len(old_tocs[0]["code"]) == 1
+                and (
+                    old_tocs[0]["code"][0].text or ""
+                ).strip() in (OLD_TOC, NEW_TOC)
+            )
+
+            valid = bool(
+                pair
+                and STYLES in new_parts
+                and sap_toc_valid(
+                    new,
+                    after.xml(STYLES),
+                    new_tocs[0],
+                )
+            )
+
+            check(
+                "SAP heading hierarchy and TOC",
+                valid,
+            )
+
+            check(
+                "Complex field preservation",
+                bool(
+                    valid
+                    and field_stream(old, old_tocs[0])
+                    == field_stream(new, new_tocs[0])
+                ),
+            )
+
+        else:
+            check(
+                "Complex field preservation",
+                field_stream(old) == field_stream(new),
+            )
+
+        tables = len(xp(new, ".//w:tbl"))
+
+        check(
+            "Table-free main document",
+            tables == 0,
+            tables,
+        )
+
+        check(
+            "Native list references",
+            NUMBERING_PART in new_parts
+            and valid_lists(
+                new,
+                after.xml(NUMBERING_PART),
+            ),
+            len(xp(new, ".//w:pPr/w:numPr")),
+        )
+
+        if STYLES in new_parts:
+            styles = unique_index(
+                after.xml(STYLES).findall(w_tag("style")),
+                w_tag("styleId"),
+            )
+
+            check(
+                "Paragraph style references",
+                styles is not None
+                and all(
+                    s in styles
+                    for s in xp(
+                        new,
+                        ".//w:pPr/w:pStyle/@w:val",
+                    )
+                ),
+            )
+
+        inventory = alt_inventory(new)
+
+        if inventory["missing_description_candidates"]:
+            review(
+                "Alt-text candidates",
+                len(
+                    inventory[
+                        "missing_description_candidates"
+                    ]
+                ),
+            )
+
+        else:
+            check(
+                "Alt-text descriptions present or declared decorative",
+                True,
+            )
+
+        if new_tocs:
+            review(
+                "TOC rendering and page numbers",
+                "Update the entire TOC in Word and "
+                "verify the cached results.",
+            )
+
+        review(
+            "Manual accessibility verification",
+            "Check reading order, meaningful descriptions, "
+            "visual formatting and screen-reader behavior.",
+        )
+
+    totals = Counter(
+        item["status"]
+        for item in checks
+    )
+
+    return {
+        "source": str(source),
+        "converted": str(converted),
+        "status": (
+            "FAIL" if totals["FAIL"]
+            else "REVIEW" if totals["REVIEW"]
+            else "PASS"
+        ),
+        "integrity_passed": not totals["FAIL"],
+        "counts": {
+            status: totals[status]
+            for status in ("PASS", "FAIL", "REVIEW")
+        },
+        "checks": checks,
+        "alt_text": inventory,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__
+    )
+
+    parser.add_argument(
+        "--source", type=Path, required=True
+    )
+
+    parser.add_argument(
+        "--converted", type=Path, required=True
+    )
+
+    parser.add_argument(
+        "--report", type=Path
+    )
+
+    parser.add_argument(
+        "--sap-cover", action="store_true"
+    )
+
+    parser.add_argument(
+        "--sap-toc", action="store_true"
+    )
+
+    args = parser.parse_args()
+
+    try:
+        result = validate(
+            args.source,
+            args.converted,
+            sap_cover=args.sap_cover,
+            sap_toc=args.sap_toc,
+        )
+
+        if args.report:
+            with args.report.open(
+                "x", encoding="utf-8"
+            ) as handle:
+                json.dump(
+                    result,
+                    handle,
+                    indent=2,
+                    ensure_ascii=False,
+                )
+
+                handle.write("\n")
+
+    except (
+        OSError,
+        ValueError,
+        BadZipFile,
+        etree.XMLSyntaxError,
+    ) as exc:
+        parser.exit(
+            2,
+            f"Validation error: {exc}\n",
+        )
+
+    for item in result["checks"]:
+        print(
+            f'{item["status"]:6} {item["name"]}'
+        )
+
+        if (
+            item["status"] != "PASS"
+            and item["detail"] is not None
+        ):
+            print(f'       {item["detail"]}')
+
+    print(result["counts"])
+    print(f'Overall: {result["status"]}')
+
+    return int(result["status"] == "FAIL")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
