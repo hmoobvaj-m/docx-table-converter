@@ -16,6 +16,10 @@ COMMANDS = {
         "converter",
         "Convert explicitly selected document tables.",
     ),
+    "batch": (
+        "batch",
+        "Convert and validate a directory of DOCX documents.",
+    ),
     "validate": (
         "validator",
         "Verify original-to-converted preservation.",
@@ -31,7 +35,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog=PROGRAM,
         description=__doc__,
-        usage="%(prog)s {analyze,convert,validate} ...",
+        usage="%(prog)s {analyze,convert,validate,batch} ...",
         epilog=(
             "Use '<command> --help' "
             "for command-specific options."
