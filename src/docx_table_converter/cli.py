@@ -1,96 +1,84 @@
-"""Command-line entry point for the read-only analyzer."""
+"""Unified command-line entry point for DOCX remediation."""
 
 import argparse
-import json
 import sys
-from zipfile import BadZipFile
-
-from lxml import etree
-
-from .analyzer import analyze
+from importlib import import_module
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Inspect a DOCX without modifying it.")
+PROGRAM = "docx-table-converter"
 
-    parser.add_argument(
-        "source",
-        help="Path to a DOCX document",
+COMMANDS = {
+    "analyze": (
+        "analyze_cli",
+        "Inspect a DOCX without modifying it.",
+    ),
+    "convert": (
+        "converter",
+        "Convert explicitly selected document tables.",
+    ),
+    "validate": (
+        "validator",
+        "Verify original-to-converted preservation.",
+    ),
+}
+
+
+def main(argv=None):
+    args = list(
+        sys.argv[1:] if argv is None else argv
+    )
+
+    parser = argparse.ArgumentParser(
+        prog=PROGRAM,
+        description=__doc__,
+        usage="%(prog)s {analyze,convert,validate} ...",
+        epilog=(
+            "Use '<command> --help' "
+            "for command-specific options."
+        ),
     )
 
     parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print full JSON inventory to stdout",
+        "command",
+        choices=COMMANDS,
+        help="; ".join(
+            f"{name}: {description}"
+            for name, (_, description)
+            in COMMANDS.items()
+        ),
     )
 
-    args = parser.parse_args()
+    if not args:
+        parser.print_help(sys.stderr)
+        return 2
 
-    try:
-        report = analyze(args.source)
-
-    except (
-        OSError,
-        BadZipFile,
-        ValueError,
-        KeyError,
-        RuntimeError,
-        etree.XMLSyntaxError,
-    ) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if args.json:
-        print(
-            json.dumps(
-                report,
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+    if args[0] in ("-h", "--help"):
+        parser.print_help()
         return 0
 
-    print(f"Source: {report['source']}")
-    print(f"Scope: {report['scope']}")
+    if args[0] in COMMANDS:
+        command = args.pop(0)
 
-    for key in (
-        "top_level_tables",
-        "all_main_document_tables",
-        "paragraphs",
-        "drawings",
-        "inline_drawings",
-        "anchored_drawings",
-        "legacy_picture_elements",
-        "symbol_elements",
-        "hyperlink_elements",
-        "explicit_numbered_paragraphs",
-        "media_files",
+    elif (
+        args[0].lower().endswith(".docx")
+        or args[0] in ("--json", "--")
     ):
-        label = key.replace("_", " ").capitalize()
-        print(f"{label}: {report[key]}")
+        # Preserve the original analyzer invocation.
+        command = "analyze"
 
-    for table in report["tables"]:
-        print(
-            f"\nTable {table['number']}: "
-            f"{table['rows']} row(s); "
-            f"cells per row: {table['cells_per_row']}"
+    else:
+        parser.error(
+            f"unknown command: {args[0]}"
         )
 
-        print(
-            f"  Merge markers: "
-            f"{table['merge_markers_in_subtree']}; "
-            f"nested tables: {table['nested_tables']}; "
-            f"drawings: {table['drawings_in_subtree']}"
-        )
+    module, _ = COMMANDS[command]
 
-        classification = table["classification"]
+    handler = import_module(
+        f".{module}",
+        __package__,
+    )
 
-        print(f"  Classification: {classification['kind']}")
-        print(f"  Strategy: {classification['strategy']}")
-        print(f"  Reason: {classification['reason']}")
-        print("  Manual review required: yes")
-
-        for row in table["preview"]:
-            print("  " + " | ".join(row))
-
-    return 0
+    return handler.main(
+        args,
+        prog=f"{PROGRAM} {command}",
+    )

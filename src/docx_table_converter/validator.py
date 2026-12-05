@@ -888,7 +888,7 @@ def validate(
     }
 
 
-def main():
+def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(
         description=__doc__
     )
@@ -913,7 +913,10 @@ def main():
         "--sap-toc", action="store_true"
     )
 
-    args = parser.parse_args()
+    if prog is not None:
+        parser.prog = prog
+
+    args = parser.parse_args(argv)
 
     try:
         result = validate(

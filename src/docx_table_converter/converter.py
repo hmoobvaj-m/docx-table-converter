@@ -519,7 +519,7 @@ def convert(
     }
 
 
-def main():
+def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(description=__doc__)
 
     parser.add_argument(
@@ -582,7 +582,10 @@ def main():
         help="Configure the TOC and request field recalculation",
     )
 
-    args = parser.parse_args()
+    if prog is not None:
+        parser.prog = prog
+
+    args = parser.parse_args(argv)
 
     try:
         report = convert(
