@@ -28,6 +28,20 @@ REFERENCE = Path(
     "references/DRAFT SD Case Study (BP) WCAG Test (004).docx"
 )
 
+TABS = {
+    "single": "Single document",
+    "batch": "Batch conversion",
+    "analyze": "Analyze",
+    "validate": "Validate",
+}
+
+ACTION_LABELS = {
+    "single": "&Convert Document",
+    "batch": "&Start Batch",
+    "analyze": "&Analyze Document",
+    "validate": "&Validate Documents",
+}
+
 
 class Worker(QThread):
     completed = Signal(str, object)
@@ -59,9 +73,7 @@ class Worker(QThread):
             )
 
         except Exception as exc:
-            self.failed.emit(
-                f"{type(exc).__name__}: {exc}"
-            )
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
 
         else:
             self.completed.emit(message, result)
@@ -75,19 +87,17 @@ class ConversionPage(QWidget):
 
         self.mode = mode
         self.fields = {}
+        self.validation_options = {}
 
         layout = QVBoxLayout(self)
 
         self.form = QFormLayout()
-
         layout.addLayout(self.form)
 
+        self.recursive = QCheckBox("Include subdirectories")
+
         if mode == "single":
-            self.add_path(
-                "source",
-                "&Source document",
-                "open",
-            )
+            self.add_path("source", "&Source document", "open")
 
             self.add_path(
                 "reference",
@@ -96,13 +106,9 @@ class ConversionPage(QWidget):
                 str(REFERENCE),
             )
 
-            self.add_path(
-                "output",
-                "&Output document",
-                "save",
-            )
+            self.add_path("output", "&Output document", "save")
 
-        else:
+        elif mode == "batch":
             self.add_path(
                 "input_dir",
                 "&Input directory",
@@ -131,51 +137,77 @@ class ConversionPage(QWidget):
                 "reports",
             )
 
-        self.form.addRow(
-            "Profile",
-            QLabel("SAP Case Study"),
-        )
-
-        self.recursive = QCheckBox(
-            "Include subdirectories"
-        )
-
-        if mode == "batch":
             self.form.addRow(self.recursive)
 
-        actions = QHBoxLayout()
+        elif mode == "analyze":
+            self.add_path("source", "&Source document", "open")
 
+        elif mode == "validate":
+            self.add_path("source", "&Original document", "open")
+
+            self.add_path(
+                "converted",
+                "&Converted document",
+                "open",
+            )
+
+            self.add_validation_option(
+                "sap_cover",
+                "Allow recognized SAP cover normalization",
+            )
+
+            self.add_validation_option(
+                "sap_toc",
+                "Verify configured SAP heading hierarchy and TOC",
+            )
+
+            note = QLabel(
+                "Enable SAP-specific options only when the document "
+                "was converted using those transformations."
+            )
+
+            note.setWordWrap(True)
+            self.form.addRow(note)
+
+        else:
+            raise ValueError(f"Unsupported page: {mode}")
+
+        if mode in ("single", "batch"):
+            self.form.addRow("Profile", QLabel("SAP Case Study"))
+
+        actions = QHBoxLayout()
         actions.addStretch()
 
-        dry = QPushButton("&Dry Run")
+        if mode in ("single", "batch"):
+            dry = QPushButton("&Dry Run")
 
-        run = QPushButton(
-            "&Convert Document"
-            if mode == "single"
-            else "&Start Batch"
-        )
+            dry.clicked.connect(
+                lambda: self.submit(True)
+            )
 
-        dry.clicked.connect(
-            lambda: self.submit(True)
-        )
+            actions.addWidget(dry)
+
+        run = QPushButton(ACTION_LABELS[mode])
 
         run.clicked.connect(
             lambda: self.submit(False)
         )
 
-        actions.addWidget(dry)
         actions.addWidget(run)
 
         layout.addLayout(actions)
         layout.addStretch()
 
-    def add_path(
-        self,
-        key,
-        label,
-        kind,
-        default="",
-    ):
+    def add_validation_option(self, key, label):
+        checkbox = QCheckBox(label)
+
+        checkbox.setAccessibleName(label)
+        checkbox.setChecked(False)
+
+        self.validation_options[key] = checkbox
+        self.form.addRow(checkbox)
+
+    def add_path(self, key, label, kind, default=""):
         edit = QLineEdit(default)
 
         edit.setAccessibleName(
@@ -193,22 +225,17 @@ class ConversionPage(QWidget):
         )
 
         row = QWidget()
-
         layout = QHBoxLayout(row)
 
-        layout.setContentsMargins(
-            0, 0, 0, 0
-        )
+        layout.setContentsMargins(0, 0, 0, 0)
 
         layout.addWidget(edit, 1)
         layout.addWidget(browse)
 
         caption = QLabel(label)
-
         caption.setBuddy(edit)
 
         self.form.addRow(caption, row)
-
         self.fields[key] = edit
 
     def choose(self, edit, kind):
@@ -233,10 +260,7 @@ class ConversionPage(QWidget):
                 "Word documents (*.docx)",
             )
 
-            if (
-                selected
-                and not selected.lower().endswith(".docx")
-            ):
+            if selected and not selected.lower().endswith(".docx"):
                 selected += ".docx"
 
         else:
@@ -251,12 +275,19 @@ class ConversionPage(QWidget):
             edit.setText(selected)
 
     def submit(self, dry_run):
+        values = {
+            key: edit.text()
+            for key, edit in self.fields.items()
+        }
+
+        values.update({
+            key: checkbox.isChecked()
+            for key, checkbox in self.validation_options.items()
+        })
+
         self.requested.emit(
             self.mode,
-            {
-                key: edit.text()
-                for key, edit in self.fields.items()
-            },
+            values,
             dry_run,
             self.recursive.isChecked(),
         )
@@ -266,56 +297,36 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle(
-            "ADA Document Converter"
-        )
-
+        self.setWindowTitle("ADA Document Converter")
         self.resize(900, 680)
 
         self.worker = None
 
         central = QWidget()
-
         layout = QVBoxLayout(central)
 
         self.tabs = QTabWidget()
 
-        self.tabs.setAccessibleName(
-            "Conversion mode"
-        )
+        self.tabs.setAccessibleName("Document operation")
 
-        for mode, title in (
-            ("single", "Single document"),
-            ("batch", "Batch conversion"),
-        ):
+        for mode, title in TABS.items():
             page = ConversionPage(mode)
 
-            page.requested.connect(
-                self.start_operation
-            )
+            page.requested.connect(self.start_operation)
 
             self.tabs.addTab(page, title)
 
         layout.addWidget(self.tabs)
 
         self.status = QLabel("Ready")
-
         self.status.setWordWrap(True)
-
-        self.status.setAccessibleName(
-            "Operation status"
-        )
+        self.status.setAccessibleName("Operation status")
 
         layout.addWidget(self.status)
 
         self.progress = QProgressBar()
-
         self.progress.setRange(0, 0)
-
-        self.progress.setAccessibleName(
-            "Processing in progress"
-        )
-
+        self.progress.setAccessibleName("Processing in progress")
         self.progress.hide()
 
         layout.addWidget(self.progress)
@@ -323,11 +334,10 @@ class MainWindow(QMainWindow):
         label = QLabel("&Results")
 
         self.results = QPlainTextEdit()
-
         self.results.setReadOnly(True)
 
         self.results.setAccessibleName(
-            "Conversion and validation results"
+            "Document operation results"
         )
 
         label.setBuddy(self.results)
@@ -338,22 +348,13 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
     @Slot(str, object, bool, bool)
-    def start_operation(
-        self,
-        mode,
-        values,
-        dry_run,
-        recursive,
-    ):
+    def start_operation(self, mode, values, dry_run, recursive):
         if self.worker is not None:
             return
 
         self.tabs.setEnabled(False)
-
         self.results.clear()
-
         self.status.setText("Processing…")
-
         self.progress.show()
 
         self.worker = Worker(
@@ -364,21 +365,11 @@ class MainWindow(QMainWindow):
             parent=self,
         )
 
-        self.worker.completed.connect(
-            self.show_result
-        )
+        self.worker.completed.connect(self.show_result)
+        self.worker.failed.connect(self.show_error)
 
-        self.worker.failed.connect(
-            self.show_error
-        )
-
-        self.worker.finished.connect(
-            self.operation_finished
-        )
-
-        self.worker.finished.connect(
-            self.worker.deleteLater
-        )
+        self.worker.finished.connect(self.operation_finished)
+        self.worker.finished.connect(self.worker.deleteLater)
 
         self.worker.start()
 
@@ -398,22 +389,18 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def show_error(self, message):
         self.status.setText("Operation failed")
-
         self.results.setPlainText(message)
 
     @Slot()
     def operation_finished(self):
         self.worker = None
-
         self.progress.hide()
-
         self.tabs.setEnabled(True)
 
     def closeEvent(self, event):
         if self.worker is not None:
             self.status.setText(
-                "Processing is active; "
-                "close after it completes."
+                "Processing is active; close after it completes."
             )
 
             event.ignore()
@@ -423,12 +410,9 @@ class MainWindow(QMainWindow):
 
 
 def launch():
-    app = QApplication(
-        ["ADA Document Converter"]
-    )
+    app = QApplication(["ADA Document Converter"])
 
     window = MainWindow()
-
     window.show()
 
     return app.exec()

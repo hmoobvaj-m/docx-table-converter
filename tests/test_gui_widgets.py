@@ -5,10 +5,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-os.environ.setdefault(
-    "QT_QPA_PLATFORM",
-    "offscreen",
-)
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
@@ -36,20 +33,19 @@ def window(application):
 
 
 def test_window_structure(window):
-    assert window.tabs.count() == 2
+    assert window.tabs.count() == 4
 
-    assert (
-        window.tabs.tabText(0)
-        == "Single document"
-    )
-
-    assert (
-        window.tabs.tabText(1)
-        == "Batch conversion"
-    )
+    assert [
+        window.tabs.tabText(index)
+        for index in range(window.tabs.count())
+    ] == [
+        "Single document",
+        "Batch conversion",
+        "Analyze",
+        "Validate",
+    ]
 
     assert window.results.isReadOnly()
-
     assert window.results.accessibleName()
 
     for index in range(window.tabs.count()):
@@ -61,57 +57,116 @@ def test_window_structure(window):
         )
 
 
-def test_background_operation(
-    window,
-    monkeypatch,
-):
+def test_background_operation(window, monkeypatch):
     def execute(*args, **kwargs):
         return (
             "Published — validation: REVIEW",
             {
                 "validation": {
-                    "status": "REVIEW"
-                }
+                    "status": "REVIEW",
+                },
             },
         )
 
-    monkeypatch.setattr(
-        app, "execute", execute
-    )
+    monkeypatch.setattr(app, "execute", execute)
 
-    window.start_operation(
-        "single",
-        {},
-        False,
-        False,
-    )
+    window.start_operation("single", {}, False, False)
 
     worker = window.worker
 
     assert worker is not None
-
     assert not window.tabs.isEnabled()
 
     loop = QEventLoop()
-
     timer = QTimer()
 
     timer.setSingleShot(True)
-
     timer.timeout.connect(loop.quit)
 
     worker.finished.connect(loop.quit)
 
     timer.start(5000)
-
     loop.exec()
-
     timer.stop()
 
     assert window.worker is None
-
     assert window.tabs.isEnabled()
 
     assert "REVIEW" in window.status.text()
-
     assert "REVIEW" in window.results.toPlainText()
+
+
+def test_analyze_submission(window):
+    page = window.tabs.widget(2)
+
+    assert page.mode == "analyze"
+    assert set(page.fields) == {"source"}
+
+    page.fields["source"].setText("source.docx")
+
+    requests = []
+
+    page.requested.disconnect(window.start_operation)
+
+    page.requested.connect(
+        lambda *args: requests.append(args)
+    )
+
+    page.submit(False)
+
+    assert requests == [
+        (
+            "analyze",
+            {"source": "source.docx"},
+            False,
+            False,
+        ),
+    ]
+
+
+def test_validate_submission(window):
+    page = window.tabs.widget(3)
+
+    assert page.mode == "validate"
+    assert set(page.fields) == {"source", "converted"}
+
+    assert set(page.validation_options) == {
+        "sap_cover",
+        "sap_toc",
+    }
+
+    assert all(
+        not checkbox.isChecked()
+        for checkbox in page.validation_options.values()
+    )
+
+    page.fields["source"].setText("source.docx")
+    page.fields["converted"].setText("converted.docx")
+
+    for checkbox in page.validation_options.values():
+        assert checkbox.accessibleName()
+        checkbox.setChecked(True)
+
+    requests = []
+
+    page.requested.disconnect(window.start_operation)
+
+    page.requested.connect(
+        lambda *args: requests.append(args)
+    )
+
+    page.submit(False)
+
+    assert requests == [
+        (
+            "validate",
+            {
+                "source": "source.docx",
+                "converted": "converted.docx",
+                "sap_cover": True,
+                "sap_toc": True,
+            },
+            False,
+            False,
+        ),
+    ]
