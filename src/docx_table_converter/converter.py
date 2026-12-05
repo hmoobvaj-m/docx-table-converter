@@ -26,6 +26,8 @@ from .cover_layout import normalize_cover
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
+from .section_formatting import normalize_sections
+from .fields import configure_toc
 from .list_normalization import normalize_multiline_lists
 from .formatting import (
     STYLES_PART,
@@ -227,6 +229,8 @@ def convert(
     normalize_pagination_layout=False,
     normalize_list_formatting=False,
     normalize_multiline=False,
+    normalize_section_layout=False,
+    update_toc=False,
 ):
     source, reference, output = map(Path, (source, reference, output))
 
@@ -421,6 +425,27 @@ def convert(
                 )
             )
 
+        if normalize_section_layout:
+            destination_styles = package.xml(STYLES_PART)
+
+            with DocxPackage(reference) as reference_package:
+                section_reference_styles = reference_package.xml(
+                    STYLES_PART
+                )
+
+            layout_report.update(
+                normalize_sections(
+                    root,
+                    destination_styles,
+                    section_reference_styles,
+                )
+            )
+
+        if update_toc:
+            layout_report.update(
+                configure_toc(root)
+            )
+
         expected_payload = paragraph_payload(root)
 
         changes = {
@@ -545,6 +570,18 @@ def main():
         help="Split verified multiline supplemental list values",
     )
 
+    parser.add_argument(
+        "--normalize-sections",
+        action="store_true",
+        help="Normalize SAP heading hierarchy and section metadata",
+    )
+
+    parser.add_argument(
+        "--update-toc",
+        action="store_true",
+        help="Configure the TOC and request field recalculation",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -557,6 +594,8 @@ def main():
             normalize_pagination_layout=args.normalize_pagination,
             normalize_list_formatting=args.normalize_formatting,
             normalize_multiline=args.normalize_multiline_lists,
+            normalize_section_layout=args.normalize_sections,
+            update_toc=args.update_toc,
         )
 
     except (

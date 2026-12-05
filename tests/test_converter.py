@@ -1371,3 +1371,191 @@ def test_multiline_integration(
         )
 
     assert len(Document(normalized).tables) == 0
+
+
+def test_toc_integration(reference, tmp_path):
+    from docx.oxml import parse_xml
+
+    from docx_table_converter.fields import (
+        ORIGINAL,
+        TARGET,
+        configure_toc,
+    )
+    from docx_table_converter.converter import signature
+
+    source = tmp_path / "toc_source.docx"
+    standard = tmp_path / "standard.docx"
+    output = tmp_path / "toc_configured.docx"
+
+    doc = Document()
+
+    doc.add_heading("Example case study", level=1)
+
+    add_sap_cover(doc)
+
+    heading = doc.add_heading(
+        "Process Overview",
+        level=2,
+    )
+
+    start = OxmlElement("w:bookmarkStart")
+    start.set(qn("w:id"), "100")
+    start.set(qn("w:name"), "OverviewBookmark")
+
+    end = OxmlElement("w:bookmarkEnd")
+    end.set(qn("w:id"), "100")
+
+    heading._p.insert(1, start)
+    heading._p.append(end)
+
+    toc = parse_xml(f"""
+        <w:p xmlns:w="{NS['w']}">
+            <w:r>
+                <w:fldChar w:fldCharType="begin"/>
+            </w:r>
+            <w:r>
+                <w:instrText xml:space="preserve"> {ORIGINAL} </w:instrText>
+            </w:r>
+            <w:r>
+                <w:fldChar w:fldCharType="separate"/>
+            </w:r>
+
+            <w:hyperlink w:anchor="OverviewBookmark">
+                <w:r>
+                    <w:t>Process Overview</w:t>
+                </w:r>
+            </w:hyperlink>
+
+            <w:r>
+                <w:fldChar w:fldCharType="end"/>
+            </w:r>
+        </w:p>
+    """)
+
+    heading._p.addprevious(toc)
+
+    doc.save(source)
+
+    original = source.read_bytes()
+
+    # Default conversion must preserve the original TOC.
+    standard_report = convert(
+        source,
+        reference,
+        standard,
+        [1],
+    )
+
+    assert "toc_fields_reconfigured" not in standard_report
+
+    result = convert(
+        source,
+        reference,
+        output,
+        [1],
+        update_toc=True,
+    )
+
+    assert result["toc_fields_reconfigured"] == 1
+    assert result["toc_entries_verified"] == 1
+    assert result["toc_refresh_required"] is True
+
+    assert source.read_bytes() == original
+
+    with (
+        DocxPackage(standard) as before,
+        DocxPackage(output) as after,
+    ):
+        old = before.xml(DOCUMENT_PART)
+        new = after.xml(DOCUMENT_PART)
+
+        assert (
+            old.xpath(
+                "//w:instrText/text()",
+                namespaces=NS,
+            )[0].strip()
+            == ORIGINAL
+        )
+
+        assert (
+            new.xpath(
+                "//w:instrText/text()",
+                namespaces=NS,
+            )[0].strip()
+            == TARGET
+        )
+
+        assert new.xpath(
+            "//w:fldChar/@w:dirty",
+            namespaces=NS,
+        ) == ["true"]
+
+        # Authorize only the expected TOC transformation.
+        configure_toc(old)
+
+        assert signature(old) == signature(new)
+
+        assert before.media_hashes() == after.media_hashes()
+
+    assert len(Document(output).tables) == 0
+
+
+def test_section_formatting_integration(
+    reference, tmp_path, monkeypatch
+):
+    from docx_table_converter import converter
+    from docx_table_converter.section_formatting import (
+        normalize_sections,
+    )
+
+    source = tmp_path / "section_source.docx"
+    output = tmp_path / "section_formatted.docx"
+
+    doc = Document()
+
+    add_section_table(doc, overview=False)
+
+    doc.save(source)
+
+    calls = []
+
+    def tracked_normalization(
+        root,
+        destination_styles,
+        reference_styles,
+    ):
+        calls.append(True)
+
+        assert not root.xpath(
+            "//w:tbl",
+            namespaces=NS,
+        )
+
+        return normalize_sections(
+            root,
+            destination_styles,
+            reference_styles,
+        )
+
+    monkeypatch.setattr(
+        converter,
+        "normalize_sections",
+        tracked_normalization,
+    )
+
+    result = converter.convert(
+        source,
+        reference,
+        output,
+        [1],
+        normalize_section_layout=True,
+    )
+
+    assert calls == [True]
+    assert output.exists()
+
+    assert (
+        result["section_headings_normalized"] == 0
+    )
+
+    assert len(Document(output).tables) == 0
