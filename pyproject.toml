@@ -11,6 +11,11 @@ dependencies = [
 [project.scripts]
 docx-table-converter = "docx_table_converter.cli:main"
 
+[project.optional-dependencies]
+gui = [
+    "pyside6>=6.12.1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

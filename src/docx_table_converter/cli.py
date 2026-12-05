@@ -14,28 +14,38 @@ COMMANDS = {
     ),
     "convert": (
         "converter",
-        "Convert explicitly selected document tables.",
+        "Convert supported document tables.",
+    ),
+    "validate": (
+        "validator",
+        "Verify original-to-converted preservation.",
     ),
     "batch": (
         "batch",
         "Convert and validate a directory of DOCX documents.",
     ),
-    "validate": (
-        "validator",
-        "Verify original-to-converted preservation.",
+    "gui": (
+        "gui",
+        "Launch the ADA desktop application.",
     ),
 }
 
 
 def main(argv=None):
     args = list(
-        sys.argv[1:] if argv is None else argv
+        sys.argv[1:]
+        if argv is None
+        else argv
     )
 
     parser = argparse.ArgumentParser(
         prog=PROGRAM,
         description=__doc__,
-        usage="%(prog)s {analyze,convert,validate,batch} ...",
+        usage=(
+            "%(prog)s {"
+            + ",".join(COMMANDS)
+            + "} ..."
+        ),
         epilog=(
             "Use '<command> --help' "
             "for command-specific options."
@@ -67,7 +77,6 @@ def main(argv=None):
         args[0].lower().endswith(".docx")
         or args[0] in ("--json", "--")
     ):
-        # Preserve the original analyzer invocation.
         command = "analyze"
 
     else:
