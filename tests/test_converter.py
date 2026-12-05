@@ -282,9 +282,7 @@ def add_sap_cover(doc):
 
     for name in ("Heading2Cover", "Text2Cover"):
         if name not in doc.styles:
-            doc.styles.add_style(
-                name, WD_STYLE_TYPE.PARAGRAPH
-            )
+            doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
 
     table = doc.add_table(rows=1, cols=3)
 
@@ -305,13 +303,9 @@ def add_sap_cover(doc):
         p.style = "Heading2Cover"
         p.add_run(label)
 
-        metadata.add_paragraph(
-            value, style="Text2Cover"
-        )
+        metadata.add_paragraph(value, style="Text2Cover")
 
-        metadata.add_paragraph(
-            style="Text2Cover"
-        )
+        metadata.add_paragraph(style="Text2Cover")
 
     p = motivation.paragraphs[0]
     p.style = "Heading2Cover"
@@ -353,18 +347,14 @@ def cover_source(tmp_path):
 
     add_sap_cover(doc)
 
-    doc.add_table(
-        rows=1, cols=1
-    ).cell(0, 0).text = "Untouched"
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "Untouched"
 
     doc.save(path)
 
     return path
 
 
-def test_sap_cover_conversion(
-    cover_source, reference, tmp_path
-):
+def test_sap_cover_conversion(cover_source, reference, tmp_path):
     output = tmp_path / "converted_cover.docx"
 
     original = cover_source.read_bytes()
@@ -403,34 +393,30 @@ def test_sap_cover_conversion(
         root = package.xml(DOCUMENT_PART)
 
         levels = root.xpath(
-            "/w:document/w:body/w:p/w:pPr/"
-            "w:numPr/w:ilvl/@w:val",
+            "/w:document/w:body/w:p/w:pPr/" "w:numPr/w:ilvl/@w:val",
             namespaces=NS,
         )
 
         assert levels == [
-            "0", "1",
-            "0", "1",
-            "0", "1",
+            "0",
+            "1",
+            "0",
+            "1",
+            "0",
+            "1",
         ]
 
     assert doc.tables[0].cell(0, 0).text == "Untouched"
 
 
-def test_cover_preserves_image_only_paragraph(
-    cover_source, reference, tmp_path
-):
+def test_cover_preserves_image_only_paragraph(cover_source, reference, tmp_path):
     doc = Document(cover_source)
 
     metadata = doc.tables[0].cell(0, 0)
 
-    picture = metadata.paragraphs[2].add_run().add_picture(
-        BytesIO(PNG)
-    )
+    picture = metadata.paragraphs[2].add_run().add_picture(BytesIO(PNG))
 
-    picture._inline.docPr.set(
-        "descr", "Original cover icon"
-    )
+    picture._inline.docPr.set("descr", "Original cover icon")
 
     doc.save(cover_source)
 
@@ -458,9 +444,7 @@ def test_cover_preserves_image_only_paragraph(
         ) == ["Original cover icon"]
 
 
-def test_cover_preserves_nonvisual_markup(
-    cover_source, reference, tmp_path
-):
+def test_cover_preserves_nonvisual_markup(cover_source, reference, tmp_path):
     doc = Document(cover_source)
 
     p = doc.tables[0].cell(0, 0).paragraphs[2]
@@ -502,9 +486,7 @@ def test_cover_preserves_nonvisual_markup(
         ) == ["100"]
 
 
-def test_cover_preserves_layout_properties(
-    cover_source, reference, tmp_path
-):
+def test_cover_preserves_layout_properties(cover_source, reference, tmp_path):
     doc = Document(cover_source)
 
     p = doc.tables[0].cell(0, 0).paragraphs[2]
@@ -527,10 +509,15 @@ def test_cover_preserves_layout_properties(
     with DocxPackage(output) as package:
         root = package.xml(DOCUMENT_PART)
 
-        assert len(root.xpath(
-            "//w:pPr/w:pageBreakBefore",
-            namespaces=NS,
-        )) == 1
+        assert (
+            len(
+                root.xpath(
+                    "//w:pPr/w:pageBreakBefore",
+                    namespaces=NS,
+                )
+            )
+            == 1
+        )
 
 
 def test_cover_normalization_integration(
@@ -549,9 +536,7 @@ def test_cover_normalization_integration(
         paragraph = etree.Element(w_tag("p"))
         run = etree.SubElement(paragraph, w_tag("r"))
 
-        etree.SubElement(
-            run, w_tag("t")
-        ).text = "Normalization integration marker"
+        etree.SubElement(run, w_tag("t")).text = "Normalization integration marker"
 
         body.insert(0, paragraph)
 
@@ -576,9 +561,7 @@ def test_cover_normalization_integration(
     assert calls == [True]
     assert result["cover_shapes_normalized"] == 2
 
-    assert Document(output).paragraphs[0].text == (
-        "Normalization integration marker"
-    )
+    assert Document(output).paragraphs[0].text == ("Normalization integration marker")
 
 
 def test_cover_normalization_disabled_by_default(
@@ -587,9 +570,7 @@ def test_cover_normalization_disabled_by_default(
     from docx_table_converter import converter
 
     def unexpected_normalization(root):
-        pytest.fail(
-            "Normalization must not execute by default."
-        )
+        pytest.fail("Normalization must not execute by default.")
 
     monkeypatch.setattr(
         converter,
@@ -610,46 +591,30 @@ def test_cover_normalization_disabled_by_default(
     assert "cover_shapes_normalized" not in result
 
 
-
 def add_instructional_table(doc, width=3):
     from docx.enum.style import WD_STYLE_TYPE
 
     if "Margin" not in doc.styles:
-        doc.styles.add_style(
-            "Margin", WD_STYLE_TYPE.PARAGRAPH
-        )
+        doc.styles.add_style("Margin", WD_STYLE_TYPE.PARAGRAPH)
 
     table = doc.add_table(rows=4, cols=width)
 
     # First row: introductory graphic and step heading.
-    heading = table.rows[0].cells[1].merge(
-        table.rows[0].cells[-1]
-    )
+    heading = table.rows[0].cells[1].merge(table.rows[0].cells[-1])
 
     heading.text = "Step 1: Create Customer"
     heading.paragraphs[0].style = "Heading 1"
 
-    run = (
-        table.rows[0].cells[0]
-        .paragraphs[0].add_run()
-    )
+    run = table.rows[0].cells[0].paragraphs[0].add_run()
 
     picture = run.add_picture(BytesIO(PNG))
 
-    picture._inline.docPr.set(
-        "descr", "Original instructional graphic"
-    )
+    picture._inline.docPr.set("descr", "Original instructional graphic")
 
     # Synthetic inline compatibility representation.
-    mc = (
-        "http://schemas.openxmlformats.org/"
-        "markup-compatibility/2006"
-    )
+    mc = "http://schemas.openxmlformats.org/" "markup-compatibility/2006"
 
-    wps = (
-        "http://schemas.microsoft.com/office/"
-        "word/2010/wordprocessingShape"
-    )
+    wps = "http://schemas.microsoft.com/office/" "word/2010/wordprocessingShape"
 
     wrapper = etree.Element(
         f"{{{mc}}}AlternateContent",
@@ -666,22 +631,16 @@ def add_instructional_table(doc, width=3):
         Requires="wps",
     )
 
-    choice.append(
-        run._r.find(qn("w:drawing"))
-    )
+    choice.append(run._r.find(qn("w:drawing")))
 
     fallback = etree.SubElement(
         wrapper,
         f"{{{mc}}}Fallback",
     )
 
-    pict = etree.SubElement(
-        fallback, qn("w:pict")
-    )
+    pict = etree.SubElement(fallback, qn("w:pict"))
 
-    etree.SubElement(
-        pict, f"{{{NS['v']}}}rect"
-    )
+    etree.SubElement(pict, f"{{{NS['v']}}}rect")
 
     run._r.append(wrapper)
 
@@ -697,12 +656,8 @@ def add_instructional_table(doc, width=3):
         "US00",
     ]
 
-    for index, row in enumerate(
-        table.rows[1:]
-    ):
-        main = row.cells[0].merge(
-            row.cells[1]
-        )
+    for index, row in enumerate(table.rows[1:]):
+        main = row.cells[0].merge(row.cells[1])
 
         margin = row.cells[2]
 
@@ -713,37 +668,25 @@ def add_instructional_table(doc, width=3):
             margin.paragraphs[0].style = "Margin"
 
         if index == 1:
-            margin.add_paragraph(
-                "001", style="Margin"
-            )
+            margin.add_paragraph("001", style="Margin")
 
         if index >= 1:
-            margin.add_paragraph(
-                style="Margin"
-            )
+            margin.add_paragraph(style="Margin")
 
         if width == 4:
-            row._tr.remove(
-                row._tr.tc_lst[-1]
-            )
+            row._tr.remove(row._tr.tc_lst[-1])
 
-            omitted = OxmlElement(
-                "w:gridAfter"
-            )
+            omitted = OxmlElement("w:gridAfter")
 
             omitted.set(qn("w:val"), "1")
 
-            row._tr.get_or_add_trPr().append(
-                omitted
-            )
+            row._tr.get_or_add_trPr().append(omitted)
 
     return table
 
 
 @pytest.mark.parametrize("width", [3, 4])
-def test_instructional_conversion(
-    reference, tmp_path, width
-):
+def test_instructional_conversion(reference, tmp_path, width):
     from docx_table_converter.converter import signature
 
     source = tmp_path / "instructional.docx"
@@ -755,9 +698,7 @@ def test_instructional_conversion(
 
     original = source.read_bytes()
 
-    result = convert(
-        source, reference, output, [1]
-    )
+    result = convert(source, reference, output, [1])
 
     assert result["converted_tables"] == 1
     assert result["remaining_top_level_tables"] == 0
@@ -768,10 +709,7 @@ def test_instructional_conversion(
 
     converted = Document(output)
 
-    assert [
-        p.text for p in converted.paragraphs
-        if p.text
-    ] == [
+    assert [p.text for p in converted.paragraphs if p.text] == [
         "Step 1: Create Customer",
         "Task Create customer",
         "Time 10 min",
@@ -792,21 +730,12 @@ def test_instructional_conversion(
         root = after.xml(DOCUMENT_PART)
         numbering = after.xml(NUMBERING_PART)
 
-        assert (
-            before.media_hashes()
-            == after.media_hashes()
-        )
+        assert before.media_hashes() == after.media_hashes()
 
-        wrappers = (
-            './/*[local-name()="AlternateContent"]'
-        )
+        wrappers = './/*[local-name()="AlternateContent"]'
 
-        assert [
-            signature(node)
-            for node in original_root.xpath(wrappers)
-        ] == [
-            signature(node)
-            for node in root.xpath(wrappers)
+        assert [signature(node) for node in original_root.xpath(wrappers)] == [
+            signature(node) for node in root.xpath(wrappers)
         ]
 
         assert root.xpath(
@@ -838,14 +767,12 @@ def test_instructional_conversion(
 
         for num_id in set(ids):
             abstract_id = numbering.xpath(
-                f"./w:num[@w:numId='{num_id}']"
-                "/w:abstractNumId/@w:val",
+                f"./w:num[@w:numId='{num_id}']" "/w:abstractNumId/@w:val",
                 namespaces=NS,
             )[0]
 
             definition = numbering.xpath(
-                f"./w:abstractNum"
-                f"[@w:abstractNumId='{abstract_id}']",
+                f"./w:abstractNum" f"[@w:abstractNumId='{abstract_id}']",
                 namespaces=NS,
             )[0]
 
@@ -860,9 +787,7 @@ def test_instructional_conversion(
             ) == ["singleLevel"]
 
 
-def test_instructional_preserves_page_break(
-    reference, tmp_path
-):
+def test_instructional_preserves_page_break(reference, tmp_path):
     source = tmp_path / "page_break.docx"
     output = tmp_path / "converted.docx"
 
@@ -870,33 +795,31 @@ def test_instructional_preserves_page_break(
 
     table = add_instructional_table(doc)
 
-    paragraph = (
-        table.rows[2].cells[2]
-        .paragraphs[-1]
-    )
+    paragraph = table.rows[2].cells[2].paragraphs[-1]
 
     paragraph.paragraph_format.page_break_before = True
 
     doc.save(source)
 
-    result = convert(
-        source, reference, output, [1]
-    )
+    result = convert(source, reference, output, [1])
 
     assert result["removed_empty_paragraphs"] == 1
 
     with DocxPackage(output) as package:
         root = package.xml(DOCUMENT_PART)
 
-        assert len(root.xpath(
-            "//w:pPr/w:pageBreakBefore",
-            namespaces=NS,
-        )) == 1
+        assert (
+            len(
+                root.xpath(
+                    "//w:pPr/w:pageBreakBefore",
+                    namespaces=NS,
+                )
+            )
+            == 1
+        )
 
 
-def test_instructional_rejects_unsafe_wrapper(
-    reference, tmp_path
-):
+def test_instructional_rejects_unsafe_wrapper(reference, tmp_path):
     source = tmp_path / "unsupported.docx"
     output = tmp_path / "converted.docx"
 
@@ -905,13 +828,10 @@ def test_instructional_rejects_unsafe_wrapper(
     table = add_instructional_table(doc)
 
     choice = etree.XPath(
-        './/*[local-name()="AlternateContent"]'
-        '/*[local-name()="Choice"]'
+        './/*[local-name()="AlternateContent"]' '/*[local-name()="Choice"]'
     )(table._tbl)[0]
 
-    choice.append(
-        OxmlElement("w:r")
-    )
+    choice.append(OxmlElement("w:r"))
 
     doc.save(source)
 
@@ -919,9 +839,7 @@ def test_instructional_rejects_unsafe_wrapper(
         ValueError,
         match="Unsupported instructional compatibility wrapper",
     ):
-        convert(
-            source, reference, output, [1]
-        )
+        convert(source, reference, output, [1])
 
     assert not output.exists()
 
@@ -930,41 +848,26 @@ def add_instructional_table(doc, width=3):
     from docx.enum.style import WD_STYLE_TYPE
 
     if "Margin" not in doc.styles:
-        doc.styles.add_style(
-            "Margin", WD_STYLE_TYPE.PARAGRAPH
-        )
+        doc.styles.add_style("Margin", WD_STYLE_TYPE.PARAGRAPH)
 
     table = doc.add_table(rows=4, cols=width)
 
     # First row: introductory graphic and step heading.
-    heading = table.rows[0].cells[1].merge(
-        table.rows[0].cells[-1]
-    )
+    heading = table.rows[0].cells[1].merge(table.rows[0].cells[-1])
 
     heading.text = "Step 1: Create Customer"
     heading.paragraphs[0].style = "Heading 1"
 
-    run = (
-        table.rows[0].cells[0]
-        .paragraphs[0].add_run()
-    )
+    run = table.rows[0].cells[0].paragraphs[0].add_run()
 
     picture = run.add_picture(BytesIO(PNG))
 
-    picture._inline.docPr.set(
-        "descr", "Original instructional graphic"
-    )
+    picture._inline.docPr.set("descr", "Original instructional graphic")
 
     # Synthetic inline compatibility representation.
-    mc = (
-        "http://schemas.openxmlformats.org/"
-        "markup-compatibility/2006"
-    )
+    mc = "http://schemas.openxmlformats.org/" "markup-compatibility/2006"
 
-    wps = (
-        "http://schemas.microsoft.com/office/"
-        "word/2010/wordprocessingShape"
-    )
+    wps = "http://schemas.microsoft.com/office/" "word/2010/wordprocessingShape"
 
     wrapper = etree.Element(
         f"{{{mc}}}AlternateContent",
@@ -981,22 +884,16 @@ def add_instructional_table(doc, width=3):
         Requires="wps",
     )
 
-    choice.append(
-        run._r.find(qn("w:drawing"))
-    )
+    choice.append(run._r.find(qn("w:drawing")))
 
     fallback = etree.SubElement(
         wrapper,
         f"{{{mc}}}Fallback",
     )
 
-    pict = etree.SubElement(
-        fallback, qn("w:pict")
-    )
+    pict = etree.SubElement(fallback, qn("w:pict"))
 
-    etree.SubElement(
-        pict, f"{{{NS['v']}}}rect"
-    )
+    etree.SubElement(pict, f"{{{NS['v']}}}rect")
 
     run._r.append(wrapper)
 
@@ -1012,12 +909,8 @@ def add_instructional_table(doc, width=3):
         "US00",
     ]
 
-    for index, row in enumerate(
-        table.rows[1:]
-    ):
-        main = row.cells[0].merge(
-            row.cells[1]
-        )
+    for index, row in enumerate(table.rows[1:]):
+        main = row.cells[0].merge(row.cells[1])
 
         margin = row.cells[2]
 
@@ -1028,37 +921,25 @@ def add_instructional_table(doc, width=3):
             margin.paragraphs[0].style = "Margin"
 
         if index == 1:
-            margin.add_paragraph(
-                "001", style="Margin"
-            )
+            margin.add_paragraph("001", style="Margin")
 
         if index >= 1:
-            margin.add_paragraph(
-                style="Margin"
-            )
+            margin.add_paragraph(style="Margin")
 
         if width == 4:
-            row._tr.remove(
-                row._tr.tc_lst[-1]
-            )
+            row._tr.remove(row._tr.tc_lst[-1])
 
-            omitted = OxmlElement(
-                "w:gridAfter"
-            )
+            omitted = OxmlElement("w:gridAfter")
 
             omitted.set(qn("w:val"), "1")
 
-            row._tr.get_or_add_trPr().append(
-                omitted
-            )
+            row._tr.get_or_add_trPr().append(omitted)
 
     return table
 
 
 @pytest.mark.parametrize("width", [3, 4])
-def test_instructional_conversion(
-    reference, tmp_path, width
-):
+def test_instructional_conversion(reference, tmp_path, width):
     from docx_table_converter.converter import signature
 
     source = tmp_path / "instructional.docx"
@@ -1070,9 +951,7 @@ def test_instructional_conversion(
 
     original = source.read_bytes()
 
-    result = convert(
-        source, reference, output, [1]
-    )
+    result = convert(source, reference, output, [1])
 
     assert result["converted_tables"] == 1
     assert result["remaining_top_level_tables"] == 0
@@ -1083,10 +962,7 @@ def test_instructional_conversion(
 
     converted = Document(output)
 
-    assert [
-        p.text for p in converted.paragraphs
-        if p.text
-    ] == [
+    assert [p.text for p in converted.paragraphs if p.text] == [
         "Step 1: Create Customer",
         "Task Create customer",
         "Time 10 min",
@@ -1107,21 +983,12 @@ def test_instructional_conversion(
         root = after.xml(DOCUMENT_PART)
         numbering = after.xml(NUMBERING_PART)
 
-        assert (
-            before.media_hashes()
-            == after.media_hashes()
-        )
+        assert before.media_hashes() == after.media_hashes()
 
-        wrappers = (
-            './/*[local-name()="AlternateContent"]'
-        )
+        wrappers = './/*[local-name()="AlternateContent"]'
 
-        assert [
-            signature(node)
-            for node in original_root.xpath(wrappers)
-        ] == [
-            signature(node)
-            for node in root.xpath(wrappers)
+        assert [signature(node) for node in original_root.xpath(wrappers)] == [
+            signature(node) for node in root.xpath(wrappers)
         ]
 
         assert root.xpath(
@@ -1153,14 +1020,12 @@ def test_instructional_conversion(
 
         for num_id in set(ids):
             abstract_id = numbering.xpath(
-                f"./w:num[@w:numId='{num_id}']"
-                "/w:abstractNumId/@w:val",
+                f"./w:num[@w:numId='{num_id}']" "/w:abstractNumId/@w:val",
                 namespaces=NS,
             )[0]
 
             definition = numbering.xpath(
-                f"./w:abstractNum"
-                f"[@w:abstractNumId='{abstract_id}']",
+                f"./w:abstractNum" f"[@w:abstractNumId='{abstract_id}']",
                 namespaces=NS,
             )[0]
 
@@ -1175,9 +1040,7 @@ def test_instructional_conversion(
             ) == ["singleLevel"]
 
 
-def test_instructional_preserves_page_break(
-    reference, tmp_path
-):
+def test_instructional_preserves_page_break(reference, tmp_path):
     source = tmp_path / "page_break.docx"
     output = tmp_path / "converted.docx"
 
@@ -1185,33 +1048,31 @@ def test_instructional_preserves_page_break(
 
     table = add_instructional_table(doc)
 
-    paragraph = (
-        table.rows[2].cells[2]
-        .paragraphs[-1]
-    )
+    paragraph = table.rows[2].cells[2].paragraphs[-1]
 
     paragraph.paragraph_format.page_break_before = True
 
     doc.save(source)
 
-    result = convert(
-        source, reference, output, [1]
-    )
+    result = convert(source, reference, output, [1])
 
     assert result["removed_empty_paragraphs"] == 1
 
     with DocxPackage(output) as package:
         root = package.xml(DOCUMENT_PART)
 
-        assert len(root.xpath(
-            "//w:pPr/w:pageBreakBefore",
-            namespaces=NS,
-        )) == 1
+        assert (
+            len(
+                root.xpath(
+                    "//w:pPr/w:pageBreakBefore",
+                    namespaces=NS,
+                )
+            )
+            == 1
+        )
 
 
-def test_instructional_rejects_unsafe_wrapper(
-    reference, tmp_path
-):
+def test_instructional_rejects_unsafe_wrapper(reference, tmp_path):
     source = tmp_path / "unsupported.docx"
     output = tmp_path / "converted.docx"
 
@@ -1220,13 +1081,10 @@ def test_instructional_rejects_unsafe_wrapper(
     table = add_instructional_table(doc)
 
     choice = etree.XPath(
-        './/*[local-name()="AlternateContent"]'
-        '/*[local-name()="Choice"]'
+        './/*[local-name()="AlternateContent"]' '/*[local-name()="Choice"]'
     )(table._tbl)[0]
 
-    choice.append(
-        OxmlElement("w:r")
-    )
+    choice.append(OxmlElement("w:r"))
 
     doc.save(source)
 
@@ -1234,8 +1092,339 @@ def test_instructional_rejects_unsafe_wrapper(
         ValueError,
         match="Unsupported instructional compatibility wrapper",
     ):
+        convert(source, reference, output, [1])
+
+    assert not output.exists()
+
+
+def add_section_table(doc, overview=True):
+    table = doc.add_table(
+        rows=4 if overview else 3,
+        cols=3,
+    )
+
+    heading = table.rows[0].cells[1].merge(table.rows[0].cells[2])
+
+    heading.text = "Process Overview" if overview else "SD Challenge"
+
+    heading.paragraphs[0].style = "Heading 1"
+
+    main = table.rows[1].cells[0].merge(table.rows[1].cells[1])
+
+    main.text = "Learning Objective Understand the process."
+
+    table.rows[1].cells[2].text = "Time 120 min"
+
+    if overview:
+        main.add_paragraph("Scenario Original scenario.")
+
+        p = main.add_paragraph()
+
+        p.add_run("Employees involved").bold = True
+        p.add_run("\tDavid Lopez (East Rep. Miami)")
+
+        main.add_paragraph("\t\t\tMaria Diaz (Sales Person 1)")
+
+        main.add_paragraph()
+
+    content = table.rows[2].cells[0].merge(table.rows[2].cells[2])
+
+    content.text = "Original section content."
+
+    picture = content.add_paragraph().add_run().add_picture(BytesIO(PNG))
+
+    picture._inline.docPr.set("descr", "Original section graphic")
+
+    if overview:
+        toc = table.rows[3].cells[0].merge(table.rows[3].cells[2])
+
+        toc.text = "Table of Contents"
+
+        p = toc.add_paragraph()
+
+        begin = OxmlElement("w:fldChar")
+        begin.set(qn("w:fldCharType"), "begin")
+
+        p.add_run()._r.append(begin)
+
+        instruction = OxmlElement("w:instrText")
+        instruction.text = ' TOC \\o "1-3" \\h '
+
+        p.add_run()._r.append(instruction)
+
+        separator = OxmlElement("w:fldChar")
+        separator.set(qn("w:fldCharType"), "separate")
+
+        p.add_run()._r.append(separator)
+
+        hyperlink = OxmlElement("w:hyperlink")
+        hyperlink.set(qn("w:anchor"), "OverviewBookmark")
+
+        run = OxmlElement("w:r")
+        value = OxmlElement("w:t")
+
+        value.text = "Process Overview"
+
+        run.append(value)
+        hyperlink.append(run)
+
+        p._p.append(hyperlink)
+
+        end = OxmlElement("w:fldChar")
+        end.set(qn("w:fldCharType"), "end")
+
+        toc.add_paragraph().add_run()._r.append(end)
+
+        start = OxmlElement("w:bookmarkStart")
+        start.set(qn("w:id"), "100")
+        start.set(qn("w:name"), "OverviewBookmark")
+
+        bookmark_end = OxmlElement("w:bookmarkEnd")
+        bookmark_end.set(qn("w:id"), "100")
+
+        heading.paragraphs[0]._p.append(start)
+        heading.paragraphs[0]._p.append(bookmark_end)
+
+    return table
+
+
+@pytest.mark.parametrize("overview", [True, False])
+def test_section_conversion(reference, tmp_path, overview):
+    from docx_table_converter.converter import signature
+
+    source = tmp_path / "section.docx"
+    output = tmp_path / "converted.docx"
+
+    doc = Document()
+
+    add_section_table(doc, overview)
+
+    doc.save(source)
+
+    original = source.read_bytes()
+
+    result = convert(
+        source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert result["converted_tables"] == 1
+    assert result["remaining_top_level_tables"] == 0
+    assert result["media_files_verified"] == 1
+    assert source.read_bytes() == original
+
+    expected = 2 if overview else 0
+
+    assert result["section_employee_bullets_created"] == expected
+
+    converted = Document(output)
+
+    if overview:
+        paragraphs = [p.text for p in converted.paragraphs]
+
+        index = paragraphs.index("Employees involved")
+
+        assert paragraphs[index : index + 3] == [
+            "Employees involved",
+            "David Lopez (East Rep. Miami)",
+            "Maria Diaz (Sales Person 1)",
+        ]
+
+    with (
+        DocxPackage(source) as before,
+        DocxPackage(output) as after,
+    ):
+        old = before.xml(DOCUMENT_PART)
+        new = after.xml(DOCUMENT_PART)
+
+        assert before.media_hashes() == after.media_hashes()
+
+        # Preserve fields, bookmarks, links and image XML.
+        for expression in (
+            "//w:fldChar",
+            "//w:instrText",
+            "//w:hyperlink",
+            "//w:bookmarkStart",
+            "//w:bookmarkEnd",
+            "//wp:inline",
+        ):
+            assert [
+                signature(node)
+                for node in old.xpath(
+                    expression,
+                    namespaces=NS,
+                )
+            ] == [
+                signature(node)
+                for node in new.xpath(
+                    expression,
+                    namespaces=NS,
+                )
+            ]
+
+        numbered = new.xpath(
+            "//w:pPr/w:numPr/w:ilvl/@w:val",
+            namespaces=NS,
+        )
+
+        assert numbered == ["0"] * expected
+
+
+def test_section_rejects_unsafe_employee_tabs(reference, tmp_path):
+    source = tmp_path / "invalid_section.docx"
+    output = tmp_path / "converted.docx"
+
+    doc = Document()
+
+    table = add_section_table(doc)
+
+    paragraph = table.rows[1].cells[0].paragraphs[3]
+
+    paragraph.add_run("\tUnexpected content")
+
+    doc.save(source)
+
+    with pytest.raises(
+        ValueError,
+        match="Unexpected internal employee tab",
+    ):
         convert(
-            source, reference, output, [1]
+            source,
+            reference,
+            output,
+            [1],
+        )
+
+    assert not output.exists()
+
+
+def test_mixed_cover_and_section_conversion(reference, tmp_path):
+    source = tmp_path / "mixed.docx"
+    output = tmp_path / "converted.docx"
+
+    doc = Document()
+
+    add_sap_cover(doc)
+    add_section_table(doc)
+
+    doc.save(source)
+
+    result = convert(
+        source,
+        reference,
+        output,
+        [1, 2],
+    )
+
+    assert result["converted_tables"] == 2
+    assert result["remaining_top_level_tables"] == 0
+
+    assert result["section_employee_bullets_created"] == 2
+
+    with DocxPackage(output) as package:
+        root = package.xml(DOCUMENT_PART)
+
+        levels = root.xpath(
+            "//w:pPr/w:numPr/w:ilvl/@w:val",
+            namespaces=NS,
+        )
+
+        assert levels == [
+            "0",
+            "1",
+            "0",
+            "1",
+            "0",
+            "1",
+            "0",
+            "0",
+        ]
+
+
+def test_pagination_integration(reference, tmp_path, monkeypatch):
+    from docx_table_converter import converter
+    from docx_table_converter.constants import w_tag
+    from docx_table_converter.pagination import (
+        normalize_pagination,
+    )
+
+    source = tmp_path / "source.docx"
+    output = tmp_path / "normalized.docx"
+
+    doc = Document()
+    add_sap_cover(doc)
+    doc.save(source)
+
+    calls = []
+
+    def tracked_normalization(root):
+        calls.append(True)
+
+        assert not list(root.iter(w_tag("tbl")))
+
+        return normalize_pagination(root)
+
+    monkeypatch.setattr(
+        converter,
+        "normalize_pagination",
+        tracked_normalization,
+    )
+
+    result = converter.convert(
+        source,
+        reference,
+        output,
+        [1],
+        normalize_pagination_layout=True,
+    )
+
+    assert calls == [True]
+    assert output.exists()
+
+    assert result["pagination_boundaries_normalized"] == 0
+
+
+def test_pagination_disabled_by_default(cover_source, reference, tmp_path, monkeypatch):
+    from docx_table_converter import converter
+
+    def unexpected_normalization(root):
+        pytest.fail("Pagination normalization must be opt-in.")
+
+    monkeypatch.setattr(
+        converter,
+        "normalize_pagination",
+        unexpected_normalization,
+    )
+
+    output = tmp_path / "standard.docx"
+
+    result = converter.convert(
+        cover_source,
+        reference,
+        output,
+        [1],
+    )
+
+    assert output.exists()
+
+    assert "pagination_boundaries_normalized" not in result
+
+
+def test_pagination_rejects_remaining_tables(cover_source, reference, tmp_path):
+    output = tmp_path / "rejected.docx"
+
+    with pytest.raises(
+        ValueError,
+        match="table-free",
+    ):
+        convert(
+            cover_source,
+            reference,
+            output,
+            [1],
+            normalize_pagination_layout=True,
         )
 
     assert not output.exists()

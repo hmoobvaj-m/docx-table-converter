@@ -11,6 +11,11 @@ from zipfile import BadZipFile, ZipFile
 from lxml import etree
 
 from .classifier import classify_table
+from .sap_section import (
+    employee_group,
+    normalize_employees,
+    plan_section,
+)
 
 from .sap_instructional import (
     align_margin,
@@ -21,6 +26,7 @@ from .cover_layout import normalize_cover
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
+from .pagination import normalize_pagination
 from .sap_cover import DROP_PARAGRAPH, plan_cover
 
 RELS_PART = "word/_rels/document.xml.rels"
@@ -56,6 +62,7 @@ def plan_table(table):
         "LABEL_VALUE",
         "SAP_COVER_PAGE",
         "SAP_INSTRUCTIONAL_LAYOUT",
+        "SAP_SECTION_LAYOUT",
     }:
         raise ValueError(
             "Unsupported table conversion strategy."
@@ -80,6 +87,9 @@ def plan_table(table):
 
     if kind == "SAP_INSTRUCTIONAL_LAYOUT":
         return plan_instructional(table)
+
+    if kind == "SAP_SECTION_LAYOUT":
+        return plan_section(table)
 
     if table.xpath(
         './/*[local-name()="AlternateContent"]'
@@ -215,6 +225,7 @@ def convert(
     selected,
     *,
     normalize_cover_layout=False,
+    normalize_pagination_layout=False,
 ):
     source, reference, output = map(Path, (source, reference, output))
 
@@ -288,6 +299,13 @@ def convert(
                 expected_body.append(child)
 
         # Transform the existing XML nodes in place.
+        section_groups = [
+            employee_group(table)
+            for table, _ in plans
+            if classify_table(table)["kind"]
+            == "SAP_SECTION_LAYOUT"
+        ]
+
         for table, plan in plans:
             instructional = (
                 classify_table(table)["kind"]
@@ -344,6 +362,23 @@ def convert(
 
         if normalize_cover_layout:
             layout_report = normalize_cover(root)
+
+        if section_groups:
+            layout_report["section_employee_bullets_created"] = sum(
+                normalize_employees(
+                    group,
+                    numbering,
+                    levels,
+                    import_list,
+                    apply_list,
+                )
+                for group in section_groups
+            )
+
+        if normalize_pagination_layout:
+            layout_report.update(
+                normalize_pagination(root)
+            )
 
         expected_payload = paragraph_payload(root)
 
@@ -448,6 +483,12 @@ def main():
         help="Normalize a recognized SAP floating cover layout",
     )
 
+    parser.add_argument(
+        "--normalize-pagination",
+        action="store_true",
+        help="Normalize recognized SAP section page breaks",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -457,6 +498,7 @@ def main():
             args.output,
             args.tables,
             normalize_cover_layout=args.normalize_cover,
+            normalize_pagination_layout=args.normalize_pagination,
         )
 
     except (
