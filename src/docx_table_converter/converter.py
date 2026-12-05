@@ -26,6 +26,7 @@ from .cover_layout import normalize_cover
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
+from .list_normalization import normalize_multiline_lists
 from .formatting import (
     STYLES_PART,
     normalize_generated_lists,
@@ -225,6 +226,7 @@ def convert(
     normalize_cover_layout=False,
     normalize_pagination_layout=False,
     normalize_list_formatting=False,
+    normalize_multiline=False,
 ):
     source, reference, output = map(Path, (source, reference, output))
 
@@ -399,6 +401,26 @@ def convert(
                 # This is now an explicitly modified package part.
                 untouched.pop(STYLES_PART, None)
 
+        if normalize_multiline:
+            original_ids = {
+                node.get(w_tag("numId"))
+                for node in existing_nodes
+                if node.tag == w_tag("num")
+            }
+
+            generated_ids = {
+                node.get(w_tag("numId"))
+                for node in numbering.findall(w_tag("num"))
+            } - original_ids
+
+            layout_report.update(
+                normalize_multiline_lists(
+                    root,
+                    numbering,
+                    generated_ids,
+                )
+            )
+
         expected_payload = paragraph_payload(root)
 
         changes = {
@@ -517,6 +539,12 @@ def main():
         help="Apply approved reference list formatting",
     )
 
+    parser.add_argument(
+        "--normalize-multiline-lists",
+        action="store_true",
+        help="Split verified multiline supplemental list values",
+    )
+
     args = parser.parse_args()
 
     try:
@@ -528,6 +556,7 @@ def main():
             normalize_cover_layout=args.normalize_cover,
             normalize_pagination_layout=args.normalize_pagination,
             normalize_list_formatting=args.normalize_formatting,
+            normalize_multiline=args.normalize_multiline_lists,
         )
 
     except (

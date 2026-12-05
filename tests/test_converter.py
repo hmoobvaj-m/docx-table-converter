@@ -1286,3 +1286,88 @@ def test_formatting_integration(cover_source, reference, tmp_path):
         assert before.media_hashes() == after.media_hashes()
 
     assert len(Document(output).tables) == 1
+
+
+def test_multiline_integration(
+    reference,
+    tmp_path,
+):
+    source = tmp_path / "multiline.docx"
+    standard = tmp_path / "standard.docx"
+    normalized = tmp_path / "normalized.docx"
+
+    doc = Document()
+
+    table = add_instructional_table(doc)
+
+    paragraph = table.rows[2].cells[-1].paragraphs[0]
+
+    paragraph.add_run("\n002")
+
+    doc.save(source)
+
+    original = source.read_bytes()
+
+    convert(
+        source,
+        reference,
+        standard,
+        [1],
+    )
+
+    result = convert(
+        source,
+        reference,
+        normalized,
+        [1],
+        normalize_multiline=True,
+    )
+
+    assert result["multiline_paragraphs_split"] == 1
+    assert result["multiline_items_added"] == 1
+    assert result["multiline_paragraphs_skipped"] == 0
+
+    assert source.read_bytes() == original
+
+    with (
+        DocxPackage(standard) as before,
+        DocxPackage(normalized) as after,
+    ):
+        old = before.xml(DOCUMENT_PART)
+        new = after.xml(DOCUMENT_PART)
+
+        assert before.media_hashes() == after.media_hashes()
+
+        assert old.xpath(
+            "//w:t/text()",
+            namespaces=NS,
+        ) == new.xpath(
+            "//w:t/text()",
+            namespaces=NS,
+        )
+
+        old_count = len(
+            old.xpath(
+                "//w:pPr/w:numPr",
+                namespaces=NS,
+            )
+        )
+
+        new_count = len(
+            new.xpath(
+                "//w:pPr/w:numPr",
+                namespaces=NS,
+            )
+        )
+
+        assert new_count == old_count + 1
+
+        assert (
+            new.xpath(
+                "//w:p[w:pPr/w:numPr]/w:r/w:t/text()",
+                namespaces=NS,
+            ).count("002")
+            == 1
+        )
+
+    assert len(Document(normalized).tables) == 0
