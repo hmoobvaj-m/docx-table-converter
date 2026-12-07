@@ -7,7 +7,7 @@ pytest.importorskip("PySide6")
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEventLoop, QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from docx_table_converter.gui import app
@@ -24,8 +24,15 @@ def application():
 
 
 @pytest.fixture
-def window(application):
-    instance = app.MainWindow()
+def window(application, tmp_path):
+    settings = QSettings(
+        str(tmp_path / "settings.ini"),
+        QSettings.Format.IniFormat,
+    )
+
+    settings.setFallbacksEnabled(False)
+
+    instance = app.MainWindow(settings=settings)
 
     yield instance
 

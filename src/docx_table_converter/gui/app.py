@@ -1,6 +1,5 @@
 """Qt desktop interface for the verified conversion backend."""
 
-import json
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal, Slot
@@ -13,7 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QPlainTextEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QTabWidget,
@@ -21,6 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .results_view import ResultsView
+from .settings import (
+    create_settings,
+    restore_preferences,
+    save_preferences,
+)
 from .tasks import execute
 
 
@@ -294,8 +299,14 @@ class ConversionPage(QWidget):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, settings=None):
         super().__init__()
+
+        self.settings = (
+            settings
+            if settings is not None
+            else create_settings()
+        )
 
         self.setWindowTitle("ADA Document Converter")
         self.resize(900, 680)
@@ -331,21 +342,22 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self.progress)
 
-        label = QLabel("&Results")
+        self.result_view = ResultsView()
 
-        self.results = QPlainTextEdit()
-        self.results.setReadOnly(True)
-
-        self.results.setAccessibleName(
-            "Document operation results"
+        self.result_view.report_loaded.connect(
+            self.status.setText
         )
 
-        label.setBuddy(self.results)
+        self.results = self.result_view.raw
 
-        layout.addWidget(label)
-        layout.addWidget(self.results, 1)
+        layout.addWidget(self.result_view, 1)
 
         self.setCentralWidget(central)
+
+        restore_preferences(
+            self,
+            self.settings,
+        )
 
     @Slot(str, object, bool, bool)
     def start_operation(self, mode, values, dry_run, recursive):
@@ -353,7 +365,9 @@ class MainWindow(QMainWindow):
             return
 
         self.tabs.setEnabled(False)
-        self.results.clear()
+
+        self.result_view.clear()
+        self.result_view.setEnabled(False)
         self.status.setText("Processing…")
         self.progress.show()
 
@@ -377,18 +391,18 @@ class MainWindow(QMainWindow):
     def show_result(self, message, result):
         self.status.setText(message)
 
-        self.results.setPlainText(
-            json.dumps(
-                result,
-                indent=2,
-                ensure_ascii=False,
-                default=str,
+        try:
+            self.result_view.set_result(result)
+
+        except Exception as exc:
+            self.show_error(
+                f"Unable to display results: {exc}"
             )
-        )
 
     @Slot(str)
     def show_error(self, message):
         self.status.setText("Operation failed")
+        self.result_view.clear()
         self.results.setPlainText(message)
 
     @Slot()
@@ -396,6 +410,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.progress.hide()
         self.tabs.setEnabled(True)
+        self.result_view.setEnabled(True)
 
     def closeEvent(self, event):
         if self.worker is not None:
@@ -406,6 +421,19 @@ class MainWindow(QMainWindow):
             event.ignore()
 
         else:
+            try:
+                save_preferences(
+                    self,
+                    self.settings,
+                )
+
+            except OSError as exc:
+                QMessageBox.warning(
+                    self,
+                    "Unable to save preferences",
+                    str(exc),
+                )
+
             super().closeEvent(event)
 
 
