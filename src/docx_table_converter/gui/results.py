@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-
 INVENTORY = {
     "top_level_tables": "Top-level tables",
     "all_main_document_tables": "All main-document tables",
@@ -56,14 +55,17 @@ def build_sections(result):
     data = result
 
     if "relative_path" in data and "status" in data:
-        fields(data, {
-            "relative_path": "Document",
-            "status": "Batch outcome",
-            "published": "Published",
-            "reason": "Reason",
-            "error": "Error",
-            "report_error": "Report error",
-        })
+        fields(
+            data,
+            {
+                "relative_path": "Document",
+                "status": "Batch outcome",
+                "published": "Published",
+                "reason": "Reason",
+                "error": "Error",
+                "report_error": "Report error",
+            },
+        )
 
         data = data.get("result")
 
@@ -73,19 +75,22 @@ def build_sections(result):
         if not isinstance(data, dict):
             raise ValueError("Invalid nested report.")
 
-    fields(data, {
-        "source": "Source",
-        "converted": "Converted document",
-        "output": "Output",
-        "profile": "Profile",
-        "scope": "Scope",
-        "input_dir": "Input directory",
-        "output_dir": "Output directory",
-        "report_dir": "Report directory",
-        "reference": "Reference",
-        "summary_path": "Summary report",
-        "duration_seconds": "Seconds",
-    })
+    fields(
+        data,
+        {
+            "source": "Source",
+            "converted": "Converted document",
+            "output": "Output",
+            "profile": "Profile",
+            "scope": "Scope",
+            "input_dir": "Input directory",
+            "output_dir": "Output directory",
+            "report_dir": "Report directory",
+            "reference": "Reference",
+            "summary_path": "Summary report",
+            "duration_seconds": "Seconds",
+        },
+    )
 
     if "top_level_tables" in data:
         fields(data, INVENTORY)
@@ -110,10 +115,7 @@ def build_sections(result):
         if "drawing_properties" in data:
             add(
                 "Drawings with descriptions",
-                sum(
-                    bool((item.get("description") or "").strip())
-                    for item in drawings
-                ),
+                sum(bool((item.get("description") or "").strip()) for item in drawings),
             )
 
         table(
@@ -133,11 +135,17 @@ def build_sections(result):
         return sections
 
     if "documents" in data and "counts" in data:
-        fields(data, {
-            "dry_run": "Dry run",
-            "recursive": "Recursive",
-            "discovered": "Discovered",
-        })
+        fields(
+            data,
+            {
+                "dry_run": "Dry run",
+                "recursive": "Recursive",
+                "discovered": "Discovered",
+                "processed": "Processed",
+                "remaining": "Remaining",
+                "cancelled": "Cancelled",
+            },
+        )
 
         for key, value in data["counts"].items():
             add(key, value)
@@ -183,11 +191,7 @@ def build_sections(result):
     elif "checks" in data:
         validation = data
 
-    elif (
-        "profile" in data
-        and "tables" in data
-        and validation is None
-    ):
+    elif "profile" in data and "tables" in data and validation is None:
         add("Operation", "Preflight only — not converted or validated")
         add("Selected tables", data["tables"])
 
@@ -211,10 +215,13 @@ def build_sections(result):
         )
 
     if isinstance(validation, dict):
-        fields(validation, {
-            "status": "Validation status",
-            "integrity_passed": "Integrity passed",
-        })
+        fields(
+            validation,
+            {
+                "status": "Validation status",
+                "integrity_passed": "Integrity passed",
+            },
+        )
 
         for key, value in validation.get("counts", {}).items():
             add(key, value)
@@ -234,10 +241,13 @@ def build_sections(result):
 
         alt = validation.get("alt_text", {})
 
-        fields(alt, {
-            "described": "Described drawings",
-            "declared_decorative": "Declared decorative",
-        })
+        fields(
+            alt,
+            {
+                "described": "Described drawings",
+                "declared_decorative": "Declared decorative",
+            },
+        )
 
         if "missing_description_candidates" in alt:
             candidates = alt["missing_description_candidates"]
@@ -296,7 +306,8 @@ def save_report(path, result):
                 indent=2,
                 ensure_ascii=False,
                 default=str,
-            ) + "\n",
+            )
+            + "\n",
             encoding="utf-8",
         )
 

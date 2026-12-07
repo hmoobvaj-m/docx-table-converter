@@ -1,6 +1,7 @@
 """Qt desktop interface for the verified conversion backend."""
 
 from pathlib import Path
+from threading import Event
 
 from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtWidgets import (
@@ -28,10 +29,7 @@ from .settings import (
 )
 from .tasks import execute
 
-
-REFERENCE = Path(
-    "references/DRAFT SD Case Study (BP) WCAG Test (004).docx"
-)
+REFERENCE = Path("references/DRAFT SD Case Study (BP) WCAG Test (004).docx")
 
 TABS = {
     "single": "Single document",
@@ -51,6 +49,7 @@ ACTION_LABELS = {
 class Worker(QThread):
     completed = Signal(str, object)
     failed = Signal(str)
+    progress_changed = Signal(object)
 
     def __init__(
         self,
@@ -67,14 +66,30 @@ class Worker(QThread):
         self.values = dict(values)
         self.dry_run = dry_run
         self.recursive = recursive
+        self.cancel_event = Event()
+
+    def request_cancel(self):
+        self.cancel_event.set()
 
     def run(self):
         try:
+            options = {
+                "dry_run": self.dry_run,
+                "recursive": self.recursive,
+            }
+
+            if self.mode == "batch":
+                options.update(
+                    {
+                        "on_progress": self.progress_changed.emit,
+                        "cancel_requested": self.cancel_event.is_set,
+                    }
+                )
+
             message, result = execute(
                 self.mode,
                 self.values,
-                dry_run=self.dry_run,
-                recursive=self.recursive,
+                **options,
             )
 
         except Exception as exc:
@@ -186,17 +201,13 @@ class ConversionPage(QWidget):
         if mode in ("single", "batch"):
             dry = QPushButton("&Dry Run")
 
-            dry.clicked.connect(
-                lambda: self.submit(True)
-            )
+            dry.clicked.connect(lambda: self.submit(True))
 
             actions.addWidget(dry)
 
         run = QPushButton(ACTION_LABELS[mode])
 
-        run.clicked.connect(
-            lambda: self.submit(False)
-        )
+        run.clicked.connect(lambda: self.submit(False))
 
         actions.addWidget(run)
 
@@ -215,19 +226,13 @@ class ConversionPage(QWidget):
     def add_path(self, key, label, kind, default=""):
         edit = QLineEdit(default)
 
-        edit.setAccessibleName(
-            label.replace("&", "")
-        )
+        edit.setAccessibleName(label.replace("&", ""))
 
         browse = QPushButton("Browse…")
 
-        browse.setAccessibleName(
-            f"Browse {label.replace('&', '').lower()}"
-        )
+        browse.setAccessibleName(f"Browse {label.replace('&', '').lower()}")
 
-        browse.clicked.connect(
-            lambda: self.choose(edit, kind)
-        )
+        browse.clicked.connect(lambda: self.choose(edit, kind))
 
         row = QWidget()
         layout = QHBoxLayout(row)
@@ -244,11 +249,7 @@ class ConversionPage(QWidget):
         self.fields[key] = edit
 
     def choose(self, edit, kind):
-        start = str(
-            Path(edit.text() or ".")
-            .expanduser()
-            .absolute()
-        )
+        start = str(Path(edit.text() or ".").expanduser().absolute())
 
         if kind == "directory":
             selected = QFileDialog.getExistingDirectory(
@@ -280,15 +281,14 @@ class ConversionPage(QWidget):
             edit.setText(selected)
 
     def submit(self, dry_run):
-        values = {
-            key: edit.text()
-            for key, edit in self.fields.items()
-        }
+        values = {key: edit.text() for key, edit in self.fields.items()}
 
-        values.update({
-            key: checkbox.isChecked()
-            for key, checkbox in self.validation_options.items()
-        })
+        values.update(
+            {
+                key: checkbox.isChecked()
+                for key, checkbox in self.validation_options.items()
+            }
+        )
 
         self.requested.emit(
             self.mode,
@@ -302,11 +302,7 @@ class MainWindow(QMainWindow):
     def __init__(self, settings=None):
         super().__init__()
 
-        self.settings = (
-            settings
-            if settings is not None
-            else create_settings()
-        )
+        self.settings = settings if settings is not None else create_settings()
 
         self.setWindowTitle("ADA Document Converter")
         self.resize(900, 680)
@@ -342,11 +338,29 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(self.progress)
 
+        self.batch_detail = QLabel()
+        self.batch_detail.setWordWrap(True)
+        self.batch_detail.setAccessibleName("Batch processing details")
+        self.batch_detail.hide()
+
+        layout.addWidget(self.batch_detail)
+
+        self.cancel_button = QPushButton("&Cancel Batch")
+        self.cancel_button.setAccessibleName("Cancel batch")
+        self.cancel_button.setToolTip("Stop after the active document finishes.")
+        self.cancel_button.clicked.connect(self.cancel_batch)
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.hide()
+
+        cancel_actions = QHBoxLayout()
+        cancel_actions.addStretch()
+        cancel_actions.addWidget(self.cancel_button)
+
+        layout.addLayout(cancel_actions)
+
         self.result_view = ResultsView()
 
-        self.result_view.report_loaded.connect(
-            self.status.setText
-        )
+        self.result_view.report_loaded.connect(self.status.setText)
 
         self.results = self.result_view.raw
 
@@ -369,7 +383,18 @@ class MainWindow(QMainWindow):
         self.result_view.clear()
         self.result_view.setEnabled(False)
         self.status.setText("Processing…")
+
+        self.progress.setRange(0, 0)
+        self.progress.setValue(0)
         self.progress.show()
+
+        is_batch = mode == "batch"
+
+        self.batch_detail.clear()
+        self.batch_detail.setVisible(is_batch)
+
+        self.cancel_button.setVisible(is_batch)
+        self.cancel_button.setEnabled(is_batch)
 
         self.worker = Worker(
             mode,
@@ -379,6 +404,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
 
+        self.worker.progress_changed.connect(self.show_progress)
         self.worker.completed.connect(self.show_result)
         self.worker.failed.connect(self.show_error)
 
@@ -386,6 +412,70 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self.worker.deleteLater)
 
         self.worker.start()
+
+    @Slot()
+    def cancel_batch(self):
+        if self.worker is None or self.worker.mode != "batch":
+            return
+
+        self.worker.request_cancel()
+
+        self.cancel_button.setEnabled(False)
+
+        self.status.setText(
+            "Cancellation requested — " "the active document will finish safely."
+        )
+
+    @Slot(object)
+    def show_progress(self, event):
+        if self.worker is None or self.worker.mode != "batch":
+            return
+
+        phase = event["phase"]
+        total = event["total"]
+        processed = event["processed"]
+        remaining = event["remaining"]
+        current = event["current"]
+
+        self.progress.setRange(0, max(total, 1))
+        self.progress.setValue(processed)
+
+        counts = " | ".join(
+            f"{key.capitalize()}: {value}" for key, value in event["counts"].items()
+        )
+
+        details = [
+            f"Processed: {processed}/{total} — " f"Remaining: {remaining}",
+            counts,
+        ]
+
+        if current:
+            label = (
+                "Current document" if phase == "started" else "Last processed document"
+            )
+
+            details.append(f"{label}: {current}")
+
+        self.batch_detail.setText("\n".join(details))
+
+        if phase in ("finished", "cancelled"):
+            self.cancel_button.setEnabled(False)
+
+            message = (
+                "Batch stopped — finalizing results…"
+                if phase == "cancelled"
+                else "Document processing finished — " "finalizing results…"
+            )
+
+        elif self.worker.cancel_event.is_set():
+            message = (
+                "Cancellation requested — " "the active document will finish safely."
+            )
+
+        else:
+            message = f"Processing batch: {processed}/{total}"
+
+        self.status.setText(message)
 
     @Slot(str, object)
     def show_result(self, message, result):
@@ -395,9 +485,7 @@ class MainWindow(QMainWindow):
             self.result_view.set_result(result)
 
         except Exception as exc:
-            self.show_error(
-                f"Unable to display results: {exc}"
-            )
+            self.show_error(f"Unable to display results: {exc}")
 
     @Slot(str)
     def show_error(self, message):
@@ -409,14 +497,17 @@ class MainWindow(QMainWindow):
     def operation_finished(self):
         self.worker = None
         self.progress.hide()
+
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.hide()
+        self.batch_detail.hide()
+
         self.tabs.setEnabled(True)
         self.result_view.setEnabled(True)
 
     def closeEvent(self, event):
         if self.worker is not None:
-            self.status.setText(
-                "Processing is active; close after it completes."
-            )
+            self.status.setText("Processing is active; close after it completes.")
 
             event.ignore()
 

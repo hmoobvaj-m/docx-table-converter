@@ -7,7 +7,6 @@ from ..batch import run_batch
 from ..profiles import PROFILE_NAME, plan_profile, run_profile
 from ..validator import validate
 
-
 REQUIRED_PATHS = {
     "single": ("source", "reference", "output"),
     "batch": ("input_dir", "reference", "output_dir", "report_dir"),
@@ -16,7 +15,15 @@ REQUIRED_PATHS = {
 }
 
 
-def execute(mode, values, *, dry_run=False, recursive=False):
+def execute(
+    mode,
+    values,
+    *,
+    dry_run=False,
+    recursive=False,
+    on_progress=None,
+    cancel_requested=None,
+):
     if mode not in REQUIRED_PATHS:
         raise ValueError(f"Unsupported operation: {mode}")
 
@@ -26,9 +33,7 @@ def execute(mode, values, *, dry_run=False, recursive=False):
         value = values.get(name, "").strip()
 
         if not value:
-            raise ValueError(
-                f"Missing {name.replace('_', ' ')}."
-            )
+            raise ValueError(f"Missing {name.replace('_', ' ')}.")
 
         paths[name] = Path(value).expanduser().absolute()
 
@@ -81,19 +86,39 @@ def execute(mode, values, *, dry_run=False, recursive=False):
 
         return f"Published — validation: {status}", result
 
+    options = {
+        "profile": PROFILE_NAME,
+        "recursive": recursive,
+        "dry_run": dry_run,
+    }
+
+    if on_progress is not None:
+        options["on_progress"] = on_progress
+
+    if cancel_requested is not None:
+        options["cancel_requested"] = cancel_requested
+
     result = run_batch(
         **paths,
-        profile=PROFILE_NAME,
-        recursive=recursive,
-        dry_run=dry_run,
+        **options,
     )
 
-    message = (
-        f"{'Dry run' if dry_run else 'Batch'}: "
-        + ", ".join(
-            f"{key.lower()} {value}"
-            for key, value in result["counts"].items()
-        )
+    operation = "Dry run" if dry_run else "Batch"
+
+    counts = ", ".join(
+        f"{key.lower()} {value}" for key, value in result["counts"].items()
     )
+
+    if result.get("cancelled", False):
+        message = (
+            f"{operation} cancelled — "
+            f"{result['processed']} of "
+            f"{result['discovered']} processed, "
+            f"{result['remaining']} remaining. "
+            f"{counts}."
+        )
+
+    else:
+        message = f"{operation}: {counts}"
 
     return message, result
