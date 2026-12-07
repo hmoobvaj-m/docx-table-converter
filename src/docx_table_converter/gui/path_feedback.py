@@ -1,0 +1,107 @@
+"""Accessible inline path feedback for Qt operation forms."""
+
+from PySide6.QtCore import QObject, Qt, Slot
+from PySide6.QtWidgets import QLabel, QPushButton
+
+from .path_validation import inspect_paths
+
+PREFIXES = {
+    "valid": "Valid",
+    "info": "Information",
+    "warning": "Warning",
+    "error": "Error",
+}
+
+
+class PathFeedback(QObject):
+    def __init__(
+        self,
+        page,
+        run_button,
+        dry_button,
+        actions,
+    ):
+        super().__init__(page)
+
+        self.page = page
+        self.run_button = run_button
+        self.dry_button = dry_button
+        self.labels = {}
+
+        self.recheck_button = QPushButton("&Recheck Paths")
+
+        self.recheck_button.setAccessibleName("Recheck document paths")
+
+        self.recheck_button.clicked.connect(self.refresh)
+
+        actions.insertWidget(0, self.recheck_button)
+
+        for name, edit in page.fields.items():
+            label = QLabel()
+
+            label.setWordWrap(True)
+
+            label.setTextFormat(Qt.TextFormat.PlainText)
+
+            label.setAccessibleName(f"{edit.accessibleName()} validation")
+
+            row, _ = page.form.getWidgetPosition(edit.parentWidget())
+
+            if row < 0:
+                raise RuntimeError(f"Unable to locate path field: {name}")
+
+            page.form.insertRow(
+                row + 1,
+                label,
+            )
+
+            self.labels[name] = label
+
+            edit.textChanged.connect(self.refresh)
+            edit.editingFinished.connect(self.refresh)
+
+        self.refresh()
+
+    @Slot()
+    def refresh(self):
+        values = {name: edit.text() for name, edit in self.page.fields.items()}
+
+        feedback = inspect_paths(
+            self.page.mode,
+            values,
+        )
+
+        for name, result in feedback.items():
+            edit = self.page.fields[name]
+            label = self.labels[name]
+
+            message = f"{PREFIXES[result.level]}: " f"{result.message}"
+
+            label.setText(message)
+
+            edit.setAccessibleDescription(message)
+            edit.setToolTip(message)
+
+        self.run_button.setEnabled(
+            not any(result.blocks_run for result in feedback.values())
+        )
+
+        if self.dry_button is not None:
+            self.dry_button.setEnabled(
+                not any(result.blocks_dry_run for result in feedback.values())
+            )
+
+        return feedback
+
+    def submit(self, dry_run):
+        feedback = self.refresh()
+
+        blocked = any(
+            result.blocks_dry_run if dry_run else result.blocks_run
+            for result in feedback.values()
+        )
+
+        if blocked:
+            return
+
+        self.page.submit(dry_run)

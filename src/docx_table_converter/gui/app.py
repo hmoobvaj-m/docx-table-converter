@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .path_feedback import PathFeedback
 from .results_view import ResultsView
 from .settings import (
     create_settings,
@@ -201,18 +202,25 @@ class ConversionPage(QWidget):
         if mode in ("single", "batch"):
             dry = QPushButton("&Dry Run")
 
-            dry.clicked.connect(lambda: self.submit(True))
+            dry.clicked.connect(lambda: self.path_feedback.submit(True))
 
             actions.addWidget(dry)
 
         run = QPushButton(ACTION_LABELS[mode])
 
-        run.clicked.connect(lambda: self.submit(False))
+        run.clicked.connect(lambda: self.path_feedback.submit(False))
 
         actions.addWidget(run)
 
         layout.addLayout(actions)
         layout.addStretch()
+
+        self.path_feedback = PathFeedback(
+            self,
+            run,
+            dry if mode in ("single", "batch") else None,
+            actions,
+        )
 
     def add_validation_option(self, key, label):
         checkbox = QCheckBox(label)
