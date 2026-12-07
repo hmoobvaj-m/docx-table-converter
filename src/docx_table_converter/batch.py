@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
 
+from .batch_progress import BatchProgress
 from .profiles import PROFILE_NAME, plan_profile, run_profile
 
 
@@ -22,13 +23,8 @@ def discover(root, reference, recursive):
 
     files = []
 
-    for directory, dirs, names in os.walk(
-        root, onerror=raise_error
-    ):
-        dirs[:] = [
-            d for d in dirs
-            if not (Path(directory) / d).is_symlink()
-        ]
+    for directory, dirs, names in os.walk(root, onerror=raise_error):
+        dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()]
 
         for name in names:
             path = Path(directory) / name
@@ -45,22 +41,12 @@ def discover(root, reference, recursive):
         if not recursive:
             break
 
-    files.sort(
-        key=lambda p: (
-            p.relative_to(root).as_posix().casefold()
-        )
-    )
+    files.sort(key=lambda p: (p.relative_to(root).as_posix().casefold()))
 
-    keys = [
-        p.relative_to(root).as_posix().casefold()
-        for p in files
-    ]
+    keys = [p.relative_to(root).as_posix().casefold() for p in files]
 
     if len(keys) != len(set(keys)):
-        raise ValueError(
-            "Case-insensitive filename collision "
-            "in input directory."
-        )
+        raise ValueError("Case-insensitive filename collision " "in input directory.")
 
     return files
 
@@ -69,17 +55,13 @@ def safe_destination(root, relative):
     path = root / relative
 
     if path.resolve() != path:
-        raise ValueError(
-            f"Symlink destination is not permitted: {path}"
-        )
+        raise ValueError(f"Symlink destination is not permitted: {path}")
 
     return path
 
 
 def write_json(path, data):
-    path.parent.mkdir(
-        parents=True, exist_ok=True
-    )
+    path.parent.mkdir(parents=True, exist_ok=True)
 
     with TemporaryDirectory(
         prefix=".ada-report-",
@@ -92,7 +74,8 @@ def write_json(path, data):
                 data,
                 indent=2,
                 ensure_ascii=False,
-            ) + "\n",
+            )
+            + "\n",
             encoding="utf-8",
         )
 
@@ -108,6 +91,8 @@ def run_batch(
     profile=PROFILE_NAME,
     recursive=False,
     dry_run=False,
+    on_progress=None,
+    cancel_requested=None,
 ):
     started = perf_counter()
 
@@ -122,64 +107,52 @@ def run_batch(
     )
 
     if profile != PROFILE_NAME:
-        raise ValueError(
-            f"Unsupported conversion profile: {profile}"
-        )
+        raise ValueError(f"Unsupported conversion profile: {profile}")
 
     if not root.is_dir():
-        raise ValueError(
-            f"Input directory does not exist: {root}"
-        )
+        raise ValueError(f"Input directory does not exist: {root}")
 
-    if (
-        not reference.is_file()
-        or reference.suffix.lower() != ".docx"
-    ):
-        raise ValueError(
-            f"Invalid reference DOCX path: {reference}"
-        )
+    if not reference.is_file() or reference.suffix.lower() != ".docx":
+        raise ValueError(f"Invalid reference DOCX path: {reference}")
 
     for directory in (output, reports):
         if exists(directory) and not directory.is_dir():
-            raise ValueError(
-                f"Not a directory: {directory}"
-            )
+            raise ValueError(f"Not a directory: {directory}")
 
     roots = (root, output, reports)
 
     for i, a in enumerate(roots):
-        for b in roots[i + 1:]:
-            if (
-                a == b
-                or a in b.parents
-                or b in a.parents
-            ):
+        for b in roots[i + 1 :]:
+            if a == b or a in b.parents or b in a.parents:
                 raise ValueError(
                     "Input, output and report directories "
                     "must be separate and non-overlapping."
                 )
 
-    files = discover(
-        root, reference, recursive
-    )
+    files = discover(root, reference, recursive)
 
     if not files:
-        raise ValueError(
-            "No eligible DOCX files found."
-        )
+        raise ValueError("No eligible DOCX files found.")
 
     entries = []
 
-    for source in files:
+    progress = BatchProgress(
+        on_progress,
+        cancel_requested,
+    )
+
+    for source in progress.iter_files(
+        files,
+        root,
+        entries,
+    ):
         t0 = perf_counter()
 
         relative = source.relative_to(root)
 
         dest = output / relative
 
-        report = reports / relative.with_name(
-            relative.name + ".json"
-        )
+        report = reports / relative.with_name(relative.name + ".json")
 
         entry = {
             "source": str(source),
@@ -193,9 +166,7 @@ def run_batch(
         result = None
 
         try:
-            safe_destination(
-                output, relative
-            )
+            safe_destination(output, relative)
 
             safe_destination(
                 reports,
@@ -205,16 +176,11 @@ def run_batch(
             if exists(dest) or exists(report):
                 entry.update(
                     status="SKIPPED",
-                    reason=(
-                        "Output or individual report "
-                        "already exists."
-                    ),
+                    reason=("Output or individual report " "already exists."),
                 )
 
             elif dry_run:
-                plan = plan_profile(
-                    source, profile
-                )
+                plan = plan_profile(source, profile)
 
                 entry.update(
                     status="READY",
@@ -241,12 +207,8 @@ def run_batch(
 
                 entry.update(
                     status="CONVERTED",
-                    validation_status=(
-                        result["validation"]["status"]
-                    ),
-                    validation_counts=(
-                        result["validation"]["counts"]
-                    ),
+                    validation_status=(result["validation"]["status"]),
+                    validation_counts=(result["validation"]["counts"]),
                 )
 
         except Exception as exc:
@@ -275,9 +237,7 @@ def run_batch(
             except Exception as exc:
                 entry.update(
                     status="FAILED",
-                    report_error=(
-                        f"{type(exc).__name__}: {exc}"
-                    ),
+                    report_error=(f"{type(exc).__name__}: {exc}"),
                 )
 
                 # A verified document may already have been
@@ -285,9 +245,7 @@ def run_batch(
 
         entries.append(entry)
 
-    totals = Counter(
-        e["status"] for e in entries
-    )
+    totals = Counter(e["status"] for e in entries)
 
     summary = {
         "profile": profile,
@@ -297,6 +255,7 @@ def run_batch(
         "report_dir": str(reports),
         "recursive": recursive,
         "dry_run": dry_run,
+        **progress.summary(),
         "discovered": len(files),
         "counts": {
             key: totals[key]
@@ -316,9 +275,7 @@ def run_batch(
     }
 
     if not dry_run:
-        path = reports / (
-            f"batch-{uuid4().hex}.json"
-        )
+        path = reports / (f"batch-{uuid4().hex}.json")
 
         summary["summary_path"] = str(path)
 
@@ -389,10 +346,7 @@ def main(argv=None, *, prog=None):
         )
 
     for entry in result["documents"]:
-        print(
-            f"{entry['status']:10} "
-            f"{entry['relative_path']}"
-        )
+        print(f"{entry['status']:10} " f"{entry['relative_path']}")
 
         for key in (
             "reason",
@@ -405,25 +359,17 @@ def main(argv=None, *, prog=None):
     print(f"Discovered: {result['discovered']}")
     print(f"Results: {result['counts']}")
 
-    print(
-        f"Duration: "
-        f"{result['duration_seconds']:.3f} seconds"
-    )
+    print(f"Duration: " f"{result['duration_seconds']:.3f} seconds")
 
     if result["summary_path"]:
-        print(
-            f"Summary: {result['summary_path']}"
-        )
+        print(f"Summary: {result['summary_path']}")
 
     else:
         print(
-            "Dry run: no files written; "
-            "eligibility is not a conversion guarantee."
+            "Dry run: no files written; " "eligibility is not a conversion guarantee."
         )
 
-    return int(
-        result["counts"]["FAILED"] > 0
-    )
+    return int(result["counts"]["FAILED"] > 0)
 
 
 if __name__ == "__main__":
