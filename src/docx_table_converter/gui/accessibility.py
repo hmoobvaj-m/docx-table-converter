@@ -366,6 +366,11 @@ class NavigationController(QObject):
                     Qt.FocusReason.ShortcutFocusReason
                 )
 
+            else:
+                window.status.setFocus(
+                    Qt.FocusReason.ShortcutFocusReason
+                )
+
             return
 
         focused = QApplication.focusWidget()

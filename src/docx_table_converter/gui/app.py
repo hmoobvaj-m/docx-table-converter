@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from .accessibility import NavigationController
+from .status_accessibility import StatusAccessibility
 from .appearance import AppearanceController
 from .layout import (
     configure_operation_form,
@@ -409,6 +410,12 @@ class MainWindow(QMainWindow):
 
         self.navigation = NavigationController(self)
 
+        self.status_accessibility = StatusAccessibility(self)
+
+        self.result_view.report_loaded.connect(
+            self.status_accessibility.saved_report
+        )
+
         restore_preferences(
             self,
             self.settings,
@@ -455,6 +462,11 @@ class MainWindow(QMainWindow):
 
         self.worker.start()
 
+        self.status_accessibility.start(
+            mode,
+            dry_run,
+        )
+
     @Slot()
     def cancel_batch(self):
         if self.worker is None or self.worker.mode != "batch":
@@ -467,6 +479,8 @@ class MainWindow(QMainWindow):
         self.status.setText(
             "Cancellation requested — " "the active document will finish safely."
         )
+
+        self.status_accessibility.cancel_requested()
 
     @Slot(object)
     def show_progress(self, event):
@@ -519,12 +533,19 @@ class MainWindow(QMainWindow):
 
         self.status.setText(message)
 
+        self.status_accessibility.progress(
+            self.progress.value(),
+            self.progress.maximum(),
+        )
+
     @Slot(str, object)
     def show_result(self, message, result):
         self.status.setText(message)
 
         try:
             self.result_view.set_result(result)
+
+            self.status_accessibility.complete(message)
 
         except Exception as exc:
             self.show_error(f"Unable to display results: {exc}")
@@ -534,6 +555,8 @@ class MainWindow(QMainWindow):
         self.status.setText("Operation failed")
         self.result_view.clear()
         self.results.setPlainText(message)
+
+        self.status_accessibility.error(message)
 
     @Slot()
     def operation_finished(self):
@@ -547,6 +570,8 @@ class MainWindow(QMainWindow):
         self.tabs.setEnabled(True)
         self.navigation.set_busy(False)
         self.result_view.setEnabled(True)
+
+        self.status_accessibility.finish()
 
     def closeEvent(self, event):
         if self.worker is not None:
