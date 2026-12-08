@@ -112,8 +112,10 @@ def test_feedback_emphasis(window, tmp_path):
     feedback = page.path_feedback
     label = feedback.labels["source"]
 
-    assert label.text().startswith("Error:")
-    assert label.font().bold()
+    assert label.text().startswith("Required:")
+    assert not label.font().bold()
+
+    assert not feedback.run_button.isEnabled()
 
     source = tmp_path / "source.docx"
     source.touch()

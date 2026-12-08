@@ -83,7 +83,7 @@ def create_workspace(tabs):
     splitter.setAccessibleName("Operation and results panels")
 
     splitter.setChildrenCollapsible(False)
-    splitter.setHandleWidth(8)
+    splitter.setHandleWidth(12)
 
     operations = QScrollArea()
 

@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -40,6 +41,8 @@ class ResultsView(QWidget):
 
         self.raw = QPlainTextEdit()
         self.raw.setReadOnly(True)
+
+        self.raw.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.raw.setAccessibleName("Complete JSON results")
 
         self.tabs.addTab(self.raw, "Raw JSON")

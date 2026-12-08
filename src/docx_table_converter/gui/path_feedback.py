@@ -3,6 +3,7 @@
 from PySide6.QtCore import QObject, Qt, Slot
 from PySide6.QtWidgets import QLabel, QPushButton
 
+from .appearance import apply_feedback_color
 from .layout import emphasize_feedback
 from .path_validation import inspect_paths
 
@@ -27,7 +28,10 @@ class PathFeedback(QObject):
         self.page = page
         self.run_button = run_button
         self.dry_button = dry_button
+
         self.labels = {}
+        self.levels = {}
+        self.touched = set()
 
         self.recheck_button = QPushButton("&Recheck Paths")
 
@@ -61,7 +65,20 @@ class PathFeedback(QObject):
             edit.textChanged.connect(self.refresh)
             edit.editingFinished.connect(self.refresh)
 
+            edit.textEdited.connect(lambda text, name=name: self.mark_touched(name))
+
         self.refresh()
+
+    def mark_touched(self, name):
+        self.touched.add(name)
+        self.refresh()
+
+    def refresh_colors(self):
+        for name, level in self.levels.items():
+            apply_feedback_color(
+                self.labels[name],
+                level,
+            )
 
     @Slot()
     def refresh(self):
@@ -76,17 +93,28 @@ class PathFeedback(QObject):
             edit = self.page.fields[name]
             label = self.labels[name]
 
-            message = f"{PREFIXES[result.level]}: " f"{result.message}"
+            if not values[name].strip() and name not in self.touched:
+                level = "neutral"
+                message = "Required: Choose a path."
+
+            else:
+                level = result.level
+
+                message = f"{PREFIXES[level]}: " f"{result.message}"
+
+            self.levels[name] = level
 
             label.setText(message)
 
             emphasize_feedback(
                 label,
-                result.level,
+                level,
             )
 
             edit.setAccessibleDescription(message)
             edit.setToolTip(message)
+
+        self.refresh_colors()
 
         self.run_button.setEnabled(
             not any(result.blocks_run for result in feedback.values())

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .appearance import AppearanceController
 from .layout import (
     configure_operation_form,
     configure_status,
@@ -399,6 +400,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.result_view, 1)
 
         self.setCentralWidget(central)
+
+        self.appearance = AppearanceController(
+            self,
+            self.settings,
+        )
 
         restore_preferences(
             self,

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSettings
+from PySide6.QtCore import QByteArray, QSettings, Qt
 
 
 ORGANIZATION = "ADA"
@@ -70,6 +70,20 @@ def restore_preferences(window, settings):
         if not geometry.isEmpty():
             window.restoreGeometry(geometry)
 
+    splitter_state = settings.value("window/splitter")
+
+    if isinstance(splitter_state, QByteArray):
+        if not splitter_state.isEmpty():
+            if not window.workspace.restoreState(splitter_state):
+                window.workspace.setSizes([360, 540])
+
+    window.workspace.setOrientation(
+        Qt.Orientation.Vertical
+    )
+
+    window.workspace.setChildrenCollapsible(False)
+    window.workspace.setHandleWidth(12)
+
     active_mode = settings.value("window/active_mode")
 
     for index in range(window.tabs.count()):
@@ -134,6 +148,16 @@ def save_preferences(window, settings):
                 "workspace/batch/recursive",
                 page.recursive.isChecked(),
             )
+
+    settings.setValue(
+        "appearance/mode",
+        window.appearance.mode,
+    )
+
+    settings.setValue(
+        "window/splitter",
+        window.workspace.saveState(),
+    )
 
     settings.sync()
 
