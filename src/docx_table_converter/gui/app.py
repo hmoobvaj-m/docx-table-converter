@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .accessibility import NavigationController
 from .appearance import AppearanceController
 from .layout import (
     configure_operation_form,
@@ -406,6 +407,8 @@ class MainWindow(QMainWindow):
             self.settings,
         )
 
+        self.navigation = NavigationController(self)
+
         restore_preferences(
             self,
             self.settings,
@@ -417,6 +420,7 @@ class MainWindow(QMainWindow):
             return
 
         self.tabs.setEnabled(False)
+        self.navigation.set_busy(True)
 
         self.result_view.clear()
         self.result_view.setEnabled(False)
@@ -541,6 +545,7 @@ class MainWindow(QMainWindow):
         self.batch_detail.hide()
 
         self.tabs.setEnabled(True)
+        self.navigation.set_busy(False)
         self.result_view.setEnabled(True)
 
     def closeEvent(self, event):

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .accessibility import configure_table_accessibility
 from .layout import polish_result_table
 from .results import build_sections, load_report, save_report
 
@@ -94,6 +95,8 @@ class ResultsView(QWidget):
         table.setAlternatingRowColors(True)
 
         polish_result_table(table)
+
+        configure_table_accessibility(table)
         table.setWordWrap(True)
 
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
