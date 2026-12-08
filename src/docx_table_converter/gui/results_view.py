@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .layout import polish_result_table
 from .results import build_sections, load_report, save_report
 
 
@@ -43,7 +44,6 @@ class ResultsView(QWidget):
 
         self.tabs.addTab(self.raw, "Raw JSON")
 
-
         actions = QHBoxLayout()
 
         self.open_button = QPushButton("Open Report")
@@ -54,10 +54,10 @@ class ResultsView(QWidget):
         self.copy_button.clicked.connect(self.copy_json)
         self.export_button.clicked.connect(self.export_report)
 
-        actions.addStretch()
         actions.addWidget(self.open_button)
         actions.addWidget(self.copy_button)
         actions.addWidget(self.export_button)
+        actions.addStretch()
 
         layout.addLayout(actions)
         layout.addWidget(self.tabs, 1)
@@ -86,16 +86,14 @@ class ResultsView(QWidget):
         table.setAccessibleName(name)
         table.setHorizontalHeaderLabels(headers)
 
-        table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
 
         table.setAlternatingRowColors(True)
+
+        polish_result_table(table)
         table.setWordWrap(True)
 
-        table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
+        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
 
         table.verticalHeader().hide()
 
@@ -174,15 +172,11 @@ class ResultsView(QWidget):
             )
             return
 
-        self.report_loaded.emit(
-            f"Saved report: {filename} — not revalidated."
-        )
+        self.report_loaded.emit(f"Saved report: {filename} — not revalidated.")
 
     def copy_json(self):
         if self.data is not None:
-            QApplication.clipboard().setText(
-                self.raw.toPlainText()
-            )
+            QApplication.clipboard().setText(self.raw.toPlainText())
 
     def export_report(self):
         if self.data is None:

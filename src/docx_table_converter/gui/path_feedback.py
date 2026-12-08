@@ -3,6 +3,7 @@
 from PySide6.QtCore import QObject, Qt, Slot
 from PySide6.QtWidgets import QLabel, QPushButton
 
+from .layout import emphasize_feedback
 from .path_validation import inspect_paths
 
 PREFIXES = {
@@ -78,6 +79,11 @@ class PathFeedback(QObject):
             message = f"{PREFIXES[result.level]}: " f"{result.message}"
 
             label.setText(message)
+
+            emphasize_feedback(
+                label,
+                result.level,
+            )
 
             edit.setAccessibleDescription(message)
             edit.setToolTip(message)

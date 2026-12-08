@@ -21,6 +21,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .layout import (
+    configure_operation_form,
+    configure_status,
+    create_workspace,
+)
 from .path_feedback import PathFeedback
 from .results_view import ResultsView
 from .settings import (
@@ -113,6 +118,12 @@ class ConversionPage(QWidget):
         layout = QVBoxLayout(self)
 
         self.form = QFormLayout()
+        configure_operation_form(
+            layout,
+            self.form,
+            mode,
+        )
+
         layout.addLayout(self.form)
 
         self.recursive = QCheckBox("Include subdirectories")
@@ -331,9 +342,20 @@ class MainWindow(QMainWindow):
 
             self.tabs.addTab(page, title)
 
-        layout.addWidget(self.tabs)
+        self.workspace, results_layout = create_workspace(self.tabs)
+
+        layout.addWidget(self.workspace, 1)
+
+        # Subsequent processing and result widgets belong
+        # to the lower workspace panel.
+        layout = results_layout
 
         self.status = QLabel("Ready")
+
+        configure_status(
+            self.status,
+            emphasis=True,
+        )
         self.status.setWordWrap(True)
         self.status.setAccessibleName("Operation status")
 
@@ -347,6 +369,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.progress)
 
         self.batch_detail = QLabel()
+
+        configure_status(self.batch_detail)
         self.batch_detail.setWordWrap(True)
         self.batch_detail.setAccessibleName("Batch processing details")
         self.batch_detail.hide()
