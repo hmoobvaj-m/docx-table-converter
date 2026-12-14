@@ -594,7 +594,6 @@ def main(argv=None, *, prog=None):
     args = parser.parse_args(argv)
 
     if args.profile is not None:
-        from zipfile import BadZipFile
         from lxml.etree import XMLSyntaxError
         from .profiles import ProfileValidationError, run_profile
 
