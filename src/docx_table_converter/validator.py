@@ -11,6 +11,7 @@ from lxml import etree
 
 from .constants import DOCUMENT_PART, NUMBERING_PART, NS, w_tag
 from .package import DocxPackage
+from .cover_layout import cover_shape_pair, spacer
 
 
 STYLES = "word/styles.xml"
@@ -18,7 +19,6 @@ RELS = "word/_rels/document.xml.rels"
 
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
 DECOR = "{http://schemas.microsoft.com/office/drawing/2017/decorative}decorative"
 
 OLD_TOC = r'TOC \o "1-3" \h \z \u'
@@ -59,103 +59,54 @@ def inside(node, wrappers):
 
 
 def cover_wrappers(body):
-    """Recognize only the two known SAP floating cover rectangles."""
+    """Authorize only the verified leading cover wrapper pair.
 
-    matches = {}
+    Recognition is shared; preservation comparisons remain independent.
+    """
+
+    candidates = []
+
+    known_names = {
+        "Rectangle 2",
+        "Rectangle 3",
+        "Rectangle 7",
+        "Rectangle 8",
+    }
 
     for p in body:
-        if (
-            p.tag != w_tag("p")
-            or xp(p, "./w:pPr/w:pStyle")
+        if spacer(p):
+            continue
+
+        if p.tag != w_tag("p"):
+            break
+
+        names = xp(
+            p,
+            "./w:r/mc:AlternateContent/mc:Choice/"
+            "w:drawing/wp:anchor/wp:docPr/@name",
+        )
+
+        if not any(
+            name in known_names
+            for name in names
         ):
             break
 
+        candidates.append(p)
+
+    if not candidates:
+        return set()
+
+    cover_shape_pair(candidates)
+
+    return {
+        wrapper
+        for p in candidates
         for wrapper in xp(
-            p, "./w:r/mc:AlternateContent"
-        ):
-            anchors = xp(
-                wrapper,
-                "./mc:Choice/w:drawing/wp:anchor",
-            )
-
-            rects = xp(
-                wrapper,
-                "./mc:Fallback/w:pict/v:rect",
-            )
-
-            if len(anchors) != 1 or len(rects) != 1:
-                continue
-
-            anchor, rect = anchors[0], rects[0]
-
-            names = xp(anchor, "./wp:docPr/@name")
-
-            if names not in (
-                ["Rectangle 2"],
-                ["Rectangle 3"],
-            ):
-                continue
-
-            name = names[0]
-
-            color = {
-                "Rectangle 2": "#d8d8d8",
-                "Rectangle 3": "#943634",
-            }[name]
-
-            primary = xp(anchor, ".//w:t/text()")
-            fallback = xp(rect, ".//w:t/text()")
-
-            if (
-                name in matches
-                or len(wrapper) != 2
-                or len(xp(wrapper, ".//w:drawing")) != 1
-                or len(xp(wrapper, ".//w:pict")) != 1
-                or rect.get("fillcolor") != color
-                or rect.get("id") != name
-                or xp(
-                    anchor, ".//a:graphicData/@uri"
-                ) != [WPS]
-                or xp(
-                    anchor, ".//a:prstGeom/@prst"
-                ) != ["rect"]
-                or primary != fallback
-                or (
-                    name == "Rectangle 2"
-                    and not any(t.strip() for t in primary)
-                )
-                or (
-                    name == "Rectangle 3"
-                    and any(t.strip() for t in primary)
-                )
-                or xp(
-                    wrapper,
-                    ".//@r:* | .//@descr | .//@title | .//@alt",
-                )
-                or xp(
-                    wrapper,
-                    ".//w:fldChar | .//w:instrText | "
-                    ".//w:bookmarkStart | .//w:bookmarkEnd | "
-                    ".//w:sym | .//w:hyperlink | "
-                    ".//w:object | .//w:fldSimple | "
-                    ".//w:numPr",
-                )
-            ):
-                raise ValueError(
-                    "Unverified SAP cover rectangle."
-                )
-
-            matches[name] = wrapper
-
-    if matches and set(matches) != {
-        "Rectangle 2",
-        "Rectangle 3",
-    }:
-        raise ValueError(
-            "Incomplete SAP cover rectangle pair."
+            p,
+            "./w:r/mc:AlternateContent",
         )
-
-    return set(matches.values())
+    }
 
 
 def reading_sequence(body, cover):

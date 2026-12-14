@@ -57,6 +57,9 @@ def spacer(paragraph):
             "sz",
             "szCs",
             "spacing",
+            "pStyle",
+            "rStyle",
+            "ind",
             "r",
             "t",
         )
@@ -66,6 +69,17 @@ def spacer(paragraph):
         paragraph.tag == w_tag("p")
         and all(node.tag in allowed for node in paragraph.iter())
         and not raw_text(paragraph).strip()
+        and all(
+            node.get(w_tag("val")) in {
+                "Heading1",
+                "Text1Cover",
+            }
+            for node in paragraph.iter(w_tag("pStyle"))
+        )
+        and all(
+            node.get(w_tag("val")) == "Emphasis"
+            for node in paragraph.iter(w_tag("rStyle"))
+        )
     )
 
 
@@ -242,10 +256,11 @@ def shape(paragraph, name, color, title_box):
 
     require(
         [style(node) for node in paragraphs]
-        == [
-            "Heading1Cover",
-            "Text1Cover",
-        ],
+        in (
+            ["Heading1Cover", "Text1Cover"],
+            ["Heading1Cover", "Heading1Cover", "Text1Cover"],
+            ["Heading1Cover", None],
+        ),
         "unexpected title or description styles",
     )
 
@@ -282,6 +297,7 @@ def shape(paragraph, name, color, title_box):
                 in {
                     w_tag("pStyle"),
                     w_tag("ind"),
+                    w_tag("spacing"),
                     w_tag("rPr"),
                 }
                 for child in node.find(w_tag("pPr"))
@@ -294,7 +310,7 @@ def shape(paragraph, name, color, title_box):
 
 
 def align_paragraph(paragraph, heading=False):
-    """Remove indentation inherited from the floating text box."""
+    """Remove floating-box indentation while preserving other formatting."""
 
     properties = paragraph.find(w_tag("pPr"))
 
@@ -303,15 +319,19 @@ def align_paragraph(paragraph, heading=False):
     if old_indent is not None:
         properties.remove(old_indent)
 
-    index = 1
-
     if heading:
         properties.insert(
-            index,
+            1,
             etree.Element(w_tag("keepNext")),
         )
 
-        index += 1
+    run_properties = properties.find(w_tag("rPr"))
+
+    index = (
+        properties.index(run_properties)
+        if run_properties is not None
+        else len(properties)
+    )
 
     indent = etree.Element(w_tag("ind"))
 
@@ -328,8 +348,91 @@ def align_paragraph(paragraph, heading=False):
         properties.insert(index + 1, outline)
 
 
+def cover_shape_pair(paragraphs):
+    """Authorize only observed rectangle pairs with verified contents."""
+
+    require(
+        len(paragraphs) == 2,
+        "expected exactly two cover shapes",
+    )
+
+    names = [
+        xp(p, ".//wp:anchor/wp:docPr/@name")
+        for p in paragraphs
+    ]
+
+    require(
+        names in (
+            [["Rectangle 2"], ["Rectangle 3"]],
+            [["Rectangle 7"], ["Rectangle 8"]],
+        ),
+        "unexpected cover rectangle pair",
+    )
+
+    promoted = shape(
+        paragraphs[0],
+        names[0][0],
+        "D8D8D8",
+        True,
+    )
+
+    shape(
+        paragraphs[1],
+        names[1][0],
+        "943634",
+        False,
+    )
+
+    return promoted
+
+
+def overview_heading(paragraph):
+    return (
+        paragraph.tag == w_tag("p")
+        and style(paragraph) == "Heading1"
+        and " ".join(
+            raw_text(paragraph).split()
+        ).casefold() == "process overview"
+    )
+
+
+def cover_end(children):
+    """Accept a page break or a recognized overview, never an arbitrary table."""
+
+    for index, node in enumerate(children):
+        if node.tag == w_tag("p"):
+            if (
+                xp(node, "./w:r/w:br[@w:type='page']")
+                or overview_heading(node)
+            ):
+                return index
+
+        elif node.tag == w_tag("tbl"):
+            if any(
+                overview_heading(p)
+                for p in node.iter(w_tag("p"))
+            ):
+                return index
+
+            require(
+                False,
+                "cover table must be converted first",
+            )
+
+        else:
+            require(
+                False,
+                "unexpected content before cover boundary",
+            )
+
+    require(
+        False,
+        "missing cover page break or overview",
+    )
+
+
 def normalize_cover(root):
-    """Normalize an explicitly converted, recognized SAP cover."""
+    """Normalize a converted cover after validating the complete plan."""
 
     body = root.find(w_tag("body"))
 
@@ -340,28 +443,9 @@ def normalize_cover(root):
 
     children = list(body)
 
-    breaks = [
-        index
-        for index, paragraph in enumerate(children)
-        if paragraph.tag == w_tag("p")
-        and xp(
-            paragraph,
-            "./w:r/w:br[@w:type='page']",
-        )
-    ]
+    end = cover_end(children)
 
-    require(
-        bool(breaks),
-        "missing cover page break",
-    )
-
-    end = breaks[0]
     cover = children[:end]
-
-    require(
-        all(paragraph.tag == w_tag("p") for paragraph in cover),
-        "cover table must be converted first",
-    )
 
     numbered = [
         index
@@ -381,42 +465,27 @@ def normalize_cover(root):
 
     require(
         style(cover[start]) == "Heading2Cover"
-        and raw_text(cover[start]).strip().casefold() == "product",
+        and raw_text(cover[start]).strip().casefold()
+        == "product",
         "unexpected first metadata category",
     )
 
     prefix = cover[:start]
 
-    shape_paragraphs = [paragraph for paragraph in prefix if not spacer(paragraph)]
-
-    require(
-        len(shape_paragraphs) == 2,
-        "expected exactly two cover shapes",
-    )
-
-    title, description = shape(
-        shape_paragraphs[0],
-        "Rectangle 2",
-        "D8D8D8",
-        True,
-    )
-
-    shape(
-        shape_paragraphs[1],
-        "Rectangle 3",
-        "943634",
-        False,
-    )
+    promoted = cover_shape_pair([
+        p for p in prefix
+        if not spacer(p)
+    ])
 
     headings = [
-        cover_heading_key(raw_text(paragraph))
-        for paragraph in cover[start:]
-        if style(paragraph) == "Heading2Cover" and not xp(paragraph, "./w:pPr/w:numPr")
+        cover_heading_key(raw_text(p))
+        for p in cover[start:]
+        if style(p) == "Heading2Cover"
+        and not xp(p, "./w:pPr/w:numPr")
     ]
 
     require(
-        headings
-        == [
+        headings == [
             "motivation",
             "prerequisites",
             "notes",
@@ -433,51 +502,57 @@ def normalize_cover(root):
 
     retained = children[start:stop] + children[end:]
 
-    original = [fingerprint(paragraph) for paragraph in retained]
-
-    title_runs = [
-        tuple(fingerprint(child) for child in paragraph if child.tag != w_tag("pPr"))
-        for paragraph in (title, description)
+    original = [
+        fingerprint(p)
+        for p in retained
     ]
 
-    # Complete structural validation before modifying the body.
-    align_paragraph(title, heading=True)
-    align_paragraph(description)
+    title_runs = [
+        tuple(
+            fingerprint(child)
+            for child in p
+            if child.tag != w_tag("pPr")
+        )
+        for p in promoted
+    ]
 
-    for paragraph in removed:
-        body.remove(paragraph)
+    # All recognition and authorization checks precede mutation.
+    for p in promoted:
+        align_paragraph(
+            p,
+            heading=style(p) == "Heading1Cover",
+        )
 
-    body.insert(0, title)
-    body.insert(1, description)
+    for p in removed:
+        body.remove(p)
+
+    for index, p in enumerate(promoted):
+        body.insert(index, p)
 
     require(
-        list(body)
-        == [
-            title,
-            description,
-            *retained,
-        ],
+        list(body) == [*promoted, *retained],
         "body sequence changed",
     )
 
     require(
-        [fingerprint(paragraph) for paragraph in retained] == original,
+        [fingerprint(p) for p in retained] == original,
         "unrelated content changed",
     )
 
     require(
         [
             tuple(
-                fingerprint(child) for child in paragraph if child.tag != w_tag("pPr")
+                fingerprint(child)
+                for child in p
+                if child.tag != w_tag("pPr")
             )
-            for paragraph in (title, description)
-        ]
-        == title_runs,
+            for p in promoted
+        ] == title_runs,
         "title runs changed",
     )
 
     return {
         "cover_shapes_normalized": 2,
         "cover_spacer_paragraphs_removed": len(removed) - 2,
-        "cover_title_paragraphs_promoted": 2,
+        "cover_title_paragraphs_promoted": len(promoted),
     }
