@@ -1,7 +1,13 @@
 """Conversion planning for SAP training-document cover pages."""
 
 from .constants import w_tag
-from .sap_layout import style, text, xp
+from .sap_layout import (
+    cover_content_cells,
+    is_plain_cover_spacer,
+    style,
+    text,
+    xp,
+)
 
 
 DROP_PARAGRAPH = -1
@@ -61,9 +67,12 @@ def plan_cover(table) -> list:
 
     cells = rows[0].findall(w_tag("tc"))
 
-    if len(cells) != 3:
+    content_cells = cover_content_cells(cells)
+
+    if content_cells is None:
         raise ValueError(
-            "Expected three SAP cover columns."
+            "Expected three SAP cover columns "
+            "or four with a verified spacer."
         )
 
     plan = []
@@ -73,7 +82,15 @@ def plan_cover(table) -> list:
     for paragraph in cells[0].findall(w_tag("p")):
         paragraph_style = style(paragraph)
 
-        if paragraph_style == "Heading2Cover":
+        if (
+            is_plain_cover_spacer(paragraph)
+            and paragraph_style != "Text2Cover"
+        ):
+            plan.append(
+                (paragraph, DROP_PARAGRAPH)
+            )
+
+        elif paragraph_style == "Heading2Cover":
             category_started = True
 
             plan.append((paragraph, 0))
@@ -104,7 +121,12 @@ def plan_cover(table) -> list:
     # Remaining columns: preserve headings and ordinary paragraphs.
     for cell in cells[1:]:
         for paragraph in cell.findall(w_tag("p")):
-            plan.append((paragraph, None))
+            level = None
+
+            if len(cells) == 4 and cell is cells[2]:
+                level = DROP_PARAGRAPH
+
+            plan.append((paragraph, level))
 
     if not category_started:
         raise ValueError(

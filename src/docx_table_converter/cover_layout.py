@@ -3,6 +3,7 @@
 from lxml import etree
 
 from .constants import NS, w_tag
+from .sap_layout import cover_heading_key
 
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
@@ -408,7 +409,7 @@ def normalize_cover(root):
     )
 
     headings = [
-        raw_text(paragraph).strip().casefold()
+        cover_heading_key(raw_text(paragraph))
         for paragraph in cover[start:]
         if style(paragraph) == "Heading2Cover" and not xp(paragraph, "./w:pPr/w:numPr")
     ]

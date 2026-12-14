@@ -64,7 +64,118 @@ def row_shape(row, width):
     return tuple(spans), omitted
 
 
+def is_plain_cover_spacer(paragraph):
+    """Recognize a formatting-only paragraph, not just empty text."""
+
+    if paragraph.tag != w_tag("p"):
+        return False
+
+    if style(paragraph) not in (
+        None,
+        "Text2Cover",
+        "Heading2Cover",
+    ):
+        return False
+
+    if [child.tag for child in paragraph] != [w_tag("pPr")]:
+        return False
+
+    props = paragraph[0]
+
+    allowed = {
+        w_tag("pStyle"),
+        w_tag("rPr"),
+    }
+
+    if (
+        any(child.tag not in allowed for child in props)
+        or any(len(props.findall(tag)) > 1 for tag in allowed)
+        or any(len(child) for child in props.findall(w_tag("pStyle")))
+        or any((node.text or "").strip() for node in paragraph.iter())
+    ):
+        return False
+
+    run_formatting = {
+        w_tag(name)
+        for name in (
+            "rFonts",
+            "b",
+            "bCs",
+            "sz",
+            "szCs",
+            "lang",
+        )
+    }
+
+    return all(
+        child.tag in run_formatting and len(child) == 0
+        for run_props in props.findall(w_tag("rPr"))
+        for child in run_props
+    )
+
+
+def cover_content_cells(cells):
+    """Resolve the three content columns of a supported cover layout."""
+
+    if len(cells) == 3:
+        return cells
+
+    if len(cells) != 4:
+        return None
+
+    spacer = cells[2]
+
+    paragraphs = spacer.findall(w_tag("p"))
+    properties = spacer.find(w_tag("tcPr"))
+
+    if (
+        not paragraphs
+        or any(
+            child.tag not in {
+                w_tag("tcPr"),
+                w_tag("p"),
+            }
+            for child in spacer
+        )
+        or (
+            properties is not None
+            and any(
+                child.tag != w_tag("tcW") or len(child)
+                for child in properties
+            )
+        )
+        or not all(
+            is_plain_cover_spacer(p)
+            for p in paragraphs
+        )
+    ):
+        return None
+
+    return [
+        cells[0],
+        cells[1],
+        cells[3],
+    ]
+
+
+def cover_heading_key(value):
+    """Recognize observed heading spellings without rewriting text."""
+
+    key = value.strip().rstrip(":").strip().casefold()
+
+    return (
+        "prerequisites"
+        if key == "prerequisities"
+        else key
+    )
+
+
 def cover_matches(cells):
+    cells = cover_content_cells(cells)
+
+    if cells is None:
+        return False
+
     paragraphs = cells[0].findall(w_tag("p"))
 
     labels = []
@@ -72,6 +183,9 @@ def cover_matches(cells):
 
     for p in paragraphs:
         value = text(p)
+
+        if is_plain_cover_spacer(p):
+            continue
 
         if style(p) == "Heading2Cover":
             if not value or (labels and not has_value):
@@ -110,7 +224,7 @@ def cover_matches(cells):
 
     return all(
         any(
-            style(p) == "Heading2Cover" and text(p).rstrip(":").casefold() == heading
+            style(p) == "Heading2Cover" and cover_heading_key(text(p)) == heading
             for p in cell.findall(w_tag("p"))
         )
         for cell, heading in zip(
@@ -150,7 +264,11 @@ def classify_sap_layout(table):
         return None
 
     # Cover-page metadata and introductory sections.
-    if width == 3 and shapes == [((1, 1, 1), 0)] and cover_matches(cells[0]):
+    if (
+        width in (3, 4)
+        and shapes == [((1,) * width, 0)]
+        and cover_matches(cells[0])
+    ):
         return candidate(
             "SAP_COVER_PAGE",
             "sap_cover_list",
