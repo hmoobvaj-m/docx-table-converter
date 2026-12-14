@@ -44,8 +44,75 @@ def raw_text(paragraph):
     return "".join(xp(paragraph, ".//w:t/text()"))
 
 
+def leading_cover_spacer(paragraph):
+    """Recognize the two observed leading paragraph-only variants."""
+
+    parent = paragraph.getparent()
+
+    if (
+        paragraph.tag != w_tag("p")
+        or parent is None
+        or parent.tag != w_tag("body")
+        or paragraph.getprevious() is not None
+        or [child.tag for child in paragraph] != [w_tag("pPr")]
+    ):
+        return False
+
+    allowed_attributes = {
+        w_tag(name)
+        for name in (
+            "rsidR",
+            "rsidRPr",
+            "rsidRDefault",
+            "rsidP",
+        )
+    } | {
+        "{http://schemas.microsoft.com/office/word/2010/wordml}paraId",
+        "{http://schemas.microsoft.com/office/word/2010/wordml}textId",
+    }
+
+    if set(paragraph.attrib) - allowed_attributes or any(
+        (node.text or "").strip()
+        or (node.tail or "").strip()
+        for node in paragraph.iter()
+    ):
+        return False
+
+    props = paragraph[0]
+
+    if props.attrib or len(props) != 1:
+        return False
+
+    child = props[0]
+
+    def leaf(node, name, value):
+        return (
+            node.tag == w_tag(name)
+            and not len(node)
+            and dict(node.attrib) == {
+                w_tag("val"): value,
+            }
+        )
+
+    # EAM: empty paragraph with the Margin style.
+    if leaf(child, "pStyle", "Margin"):
+        return True
+
+    # WM III: empty paragraph with Emphasis and disabled italics.
+    return (
+        child.tag == w_tag("rPr")
+        and not child.attrib
+        and len(child) == 2
+        and leaf(child[0], "rStyle", "Emphasis")
+        and leaf(child[1], "i", "0")
+    )
+
+
 def spacer(paragraph):
     """Recognize whitespace-only cover layout paragraphs."""
+
+    if leading_cover_spacer(paragraph):
+        return True
 
     allowed = {
         w_tag(name)
