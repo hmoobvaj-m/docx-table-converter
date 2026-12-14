@@ -22,8 +22,6 @@ def plan_section(table):
         raise ValueError("Expected a recognized SAP section layout.")
 
     validate_compatibility(table)
-
-    # Validate employee formatting before modifying anything.
     employee_group(table)
 
     return [
@@ -34,83 +32,135 @@ def plan_section(table):
     ]
 
 
-def plain_runs(paragraph):
-    """Restrict employee transformations to ordinary text runs."""
+def raw_text(node):
+    return "".join(child.text or "" for child in node.iter(w_tag("t")))
 
-    if any(
-        child.tag
-        not in {
-            w_tag("pPr"),
-            w_tag("r"),
-        }
-        for child in paragraph
-    ):
+
+def plain_runs(paragraph):
+    """Restrict employee transformations to ordinary text and layout runs."""
+
+    if any(child.tag not in {w_tag("pPr"), w_tag("r")} for child in paragraph):
         raise ValueError("Unsupported employee paragraph markup.")
 
     runs = paragraph.findall(w_tag("r"))
 
     for run in runs:
         if any(
-            child.tag
-            not in {
-                w_tag("rPr"),
-                w_tag("t"),
-                w_tag("tab"),
-            }
+            child.tag not in {w_tag(name) for name in ("rPr", "t", "tab", "br")}
             for child in run
         ):
             raise ValueError("Unsupported employee run markup.")
 
-        props = run.find(w_tag("rPr"))
-
-        if props is not None and props.find(w_tag("rPrChange")) is not None:
+        if run.find(f".//{w_tag('rPrChange')}") is not None:
             raise ValueError("Employee run contains revisions.")
+
+        for child in run:
+            if child.tag in {w_tag("tab"), w_tag("br")} and (
+                child.attrib or len(child) or (child.text or "").strip()
+            ):
+                raise ValueError("Unsupported employee layout control.")
 
     return runs
 
 
+def layout_only(run, kind):
+    children = [child for child in run if child.tag != w_tag("rPr")]
+    return bool(children) and all(child.tag == w_tag(kind) for child in children)
+
+
 def value_parts(runs):
-    """Identify employee text and its leading layout tabs."""
+    """Identify one name/role and its leading or trailing alignment tabs."""
 
     seen_text = False
-    tabs = []
+    trailing = False
+    leading_tabs = []
+    trailing_tabs = []
     parts = []
 
     for run in runs:
         for child in run:
             if child.tag == w_tag("tab"):
                 if seen_text:
-                    raise ValueError("Unexpected internal employee tab.")
-
-                tabs.append(child)
+                    if not layout_only(run, "tab"):
+                        raise ValueError("Unexpected internal employee tab.")
+                    trailing = True
+                    trailing_tabs.append(child)
+                else:
+                    leading_tabs.append(child)
 
             elif child.tag == w_tag("t"):
+                if trailing:
+                    raise ValueError("Unexpected internal employee tab.")
                 seen_text = True
                 parts.append(child.text or "")
 
+            elif child.tag != w_tag("rPr"):
+                raise ValueError("Unsupported employee value markup.")
+
     value = "".join(parts)
 
-    if not tabs or not re.fullmatch(
-        r"[^()]+\([^()]+\)\s*",
-        value,
-    ):
+    if not leading_tabs or not re.fullmatch(r"[^()]+\([^()]+\)\s*", value):
         raise ValueError("Unrecognized employee name/role layout.")
 
-    return value, tabs
+    return value, leading_tabs + trailing_tabs
+
+
+def employee_parts(group):
+    """Plan paragraph and standalone line-break-separated employee entries."""
+
+    first = plain_runs(group[0])
+
+    if (
+        len(first) < 2
+        or text(first[0]).rstrip(":").casefold() != "employees involved"
+        or any(child.tag not in {w_tag("rPr"), w_tag("t")} for child in first[0])
+    ):
+        raise ValueError("Employee label must occupy its own run.")
+
+    # Preserve a separate whitespace-only text run with the label (WM IV).
+    offset = 1
+    while offset < len(first):
+        run = first[offset]
+        if (
+            not run.findall(w_tag("t"))
+            or raw_text(run).strip()
+            or any(child.tag not in {w_tag("rPr"), w_tag("t")} for child in run)
+        ):
+            break
+        offset += 1
+
+    items = []
+    separators = []
+
+    for index, paragraph in enumerate(group):
+        runs = first[offset:] if index == 0 else plain_runs(paragraph)
+        line = []
+
+        for run in runs:
+            if layout_only(run, "br") and len(run.findall(w_tag("br"))) == 1:
+                value, tabs = value_parts(line)
+                items.append((paragraph, tuple(line), value, tabs))
+                separators.append(run)
+                line = []
+            else:
+                line.append(run)
+
+        value, tabs = value_parts(line)
+        items.append((paragraph, tuple(line), value, tabs))
+
+    return items, separators
 
 
 def employee_group(table):
     """Find and validate the Process Overview employee group."""
 
     rows = table.findall(w_tag("tr"))
-
     heading = rows[0].findall(w_tag("tc"))[1]
 
     if text(heading).casefold() != "process overview":
         return ()
 
     paragraphs = rows[1].findall(w_tag("tc"))[0].findall(w_tag("p"))
-
     matches = [
         index
         for index, paragraph in enumerate(paragraphs)
@@ -123,104 +173,82 @@ def employee_group(table):
     if len(matches) != 1:
         raise ValueError("Ambiguous employee list.")
 
-    group = paragraphs[matches[0] :]
+    group = paragraphs[matches[0]:]
 
-    # Exclude trailing layout paragraphs from the employee group.
-    # They remain in the document.
-    while len(group) > 1 and all(child.tag == w_tag("pPr") for child in group[-1]):
-        group.pop()
+    # Retain trailing formatting-only and alignment-tab-only paragraphs.
+    # They must not become empty bullet items.
+    while len(group) > 1:
+        paragraph = group[-1]
+        if all(child.tag == w_tag("pPr") for child in paragraph):
+            group.pop()
+            continue
 
-    first = plain_runs(group[0])
+        runs = plain_runs(paragraph)
+        if runs and all(layout_only(run, "tab") for run in runs):
+            group.pop()
+            continue
+        break
 
-    if (
-        len(first) < 2
-        or text(first[0]).rstrip(":").casefold() != "employees involved"
-        or first[0].find(w_tag("tab")) is not None
-    ):
-        raise ValueError("Employee label must occupy its own run.")
-
-    value_parts(first[1:])
-
-    for paragraph in group[1:]:
-        value_parts(plain_runs(paragraph))
-
+    employee_parts(group)
     return tuple(group)
 
 
-def raw_text(node):
-    return "".join(child.text or "" for child in node.iter(w_tag("t")))
-
-
-def normalize_employees(
-    group,
-    numbering,
-    levels,
-    import_list,
-    apply_list,
-):
-    """Replace manual employee alignment with a native bullet list."""
+def normalize_employees(group, numbering, levels, import_list, apply_list):
+    """Replace validated employee alignment with native bullet items."""
 
     if not group:
         return 0
 
-    first, *rest = group
-
+    first = group[0]
     parent = first.getparent()
 
     if any(paragraph.getparent() is not parent for paragraph in group):
         raise ValueError("Employee paragraphs have different parents.")
 
     start = parent.index(first)
-
-    if list(parent)[start : start + len(group)] != list(group):
+    if list(parent)[start:start + len(group)] != list(group):
         raise ValueError("Employee paragraphs are not contiguous.")
 
-    runs = plain_runs(first)
-
-    values = [
-        value_parts(runs[1:]),
-        *(value_parts(plain_runs(paragraph)) for paragraph in rest),
-    ]
-
-    label = raw_text(runs[0])
-
-    before_text = [value for value, _ in values]
-
-    # Separate the first employee from its existing category label.
-    bullet = etree.Element(w_tag("p"))
-
-    props = first.find(w_tag("pPr"))
-
-    if props is not None:
-        bullet.append(deepcopy(props))
-
-    for run in runs[1:]:
-        bullet.append(run)
-
-    parent.insert(start + 1, bullet)
-
-    items = [bullet, *rest]
-
+    items, separators = employee_parts(group)
+    before_text = [node.text for p in group for node in p.iter(w_tag("t"))]
     bullet_levels = standalone_bullet_levels(levels)
+    num_id = import_list(numbering, bullet_levels)
 
-    num_id = import_list(
-        numbering,
-        bullet_levels,
-    )
+    for run in separators:
+        run.getparent().remove(run)
 
-    for paragraph, (_, tabs) in zip(items, values):
-        # Remove only previously validated leading layout tabs.
+    original_props = {p: deepcopy(p.find(w_tag("pPr"))) for p in group}
+    used_sources = {first}
+    cursor = first
+    output = []
+
+    for source, runs, _, tabs in items:
+        if source in used_sources:
+            paragraph = etree.Element(w_tag("p"))
+            props = original_props[source]
+            if props is not None:
+                paragraph.append(deepcopy(props))
+            parent.insert(parent.index(cursor) + 1, paragraph)
+            for run in runs:
+                paragraph.append(run)
+        else:
+            paragraph = source
+            if paragraph.getprevious() is not cursor:
+                raise ValueError("Employee item order changed unexpectedly.")
+
         for tab in tabs:
             tab.getparent().remove(tab)
 
-        apply_list(
-            paragraph,
-            num_id,
-            0,
-            bullet_levels,
-        )
+        apply_list(paragraph, num_id, 0, bullet_levels)
+        output.append(paragraph)
+        used_sources.add(source)
+        cursor = paragraph
 
-    if [raw_text(p) for p in items] != before_text or raw_text(first) != label:
+    if (
+        [raw_text(p) for p in output] != [item[2] for item in items]
+        or [node.text for p in [first, *output] for node in p.iter(w_tag("t"))]
+        != before_text
+    ):
         raise ValueError("Employee list text changed.")
 
-    return len(items)
+    return len(output)

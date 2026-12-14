@@ -300,7 +300,13 @@ def classify_sap_layout(table):
     if width not in (3, 4) or len(rows) < 3:
         return None
 
-    if shapes[0] != ((1, width - 1), 0) or shapes[1] != ((2, 1), width - 3):
+    if shapes[0] != ((1, width - 1), 0):
+        return None
+
+    standard_metadata = shapes[1] == ((2, 1), width - 3)
+    wide_metadata = width == 4 and shapes[1] == ((2, 2), 0)
+
+    if not (standard_metadata or wide_metadata):
         return None
 
     heading = cells[0][1].findall(w_tag("p"))
@@ -317,7 +323,8 @@ def classify_sap_layout(table):
 
     # Repeated instructional and supplemental columns.
     if (
-        re.match(r"^Step\s+\d+\s*:", title, re.I)
+        standard_metadata
+        and re.match(r"^Step\s+\d+\s*:", title, re.I)
         and re.match(r"^Task\b", meta, re.I)
         and all(shape == ((2, 1), width - 3) for shape in shapes[2:])
     ):
@@ -329,17 +336,26 @@ def classify_sap_layout(table):
 
     # Process overview and challenge sections.
     if (
-        width == 3
+        re.match(r"^Learning Objective\b", meta, re.I)
         and (
-            title.casefold() == "process overview"
-            or re.fullmatch(
-                r"(?:\w+\s+)*challenge",
-                title,
-                re.I,
+            (
+                width == 3
+                and standard_metadata
+                and (
+                    title.casefold() == "process overview"
+                    or re.fullmatch(r"(?:\w+\s+)*challenge", title, re.I)
+                )
+                and all(shape == ((3,), 0) for shape in shapes[2:])
+            )
+            or (
+                wide_metadata
+                and title.casefold() == "process overview"
+                and all(
+                    shape in {((3,), 1), ((4,), 0)}
+                    for shape in shapes[2:]
+                )
             )
         )
-        and re.match(r"^Learning Objective\b", meta, re.I)
-        and all(shape == ((3,), 0) for shape in shapes[2:])
     ):
         return candidate(
             "SAP_SECTION_LAYOUT",
