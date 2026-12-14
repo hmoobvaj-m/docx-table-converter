@@ -23,6 +23,7 @@ class ConversionPlan:
     profile: str
     tables: tuple[int, ...]
     sections: tuple[str, ...]
+    mixed_overview: bool = False
 
     def conversion_options(self):
         return {
@@ -38,6 +39,7 @@ class ConversionPlan:
         return {
             "sap_cover": True,
             "sap_toc": True,
+            **({"sap_overview": True} if self.mixed_overview else {}),
         }
 
 
@@ -97,31 +99,33 @@ def plan_profile(source, profile=PROFILE_NAME):
                 "steps and challenge."
             )
 
+        kinds = tuple(classify_table(table)["kind"] for table in tables)
+        mixed = kinds[1] == "SAP_MIXED_OVERVIEW_TOC_LAYOUT"
+        wrapped_toc = not mixed and kinds[2] == "SAP_TOC_LAYOUT"
+        step_start = 3 if wrapped_toc else 2
+
+        if len(tables) <= step_start + 1:
+            raise ValueError("Expected at least one instructional step.")
+
         expected = (
             "SAP_COVER_PAGE",
-            "SAP_SECTION_LAYOUT",
-            *(
-                "SAP_INSTRUCTIONAL_LAYOUT"
-                for _ in tables[2:-1]
-            ),
+            "SAP_MIXED_OVERVIEW_TOC_LAYOUT" if mixed else "SAP_SECTION_LAYOUT",
+            *(("SAP_TOC_LAYOUT",) if wrapped_toc else ()),
+            *("SAP_INSTRUCTIONAL_LAYOUT" for _ in tables[step_start:-1]),
             "SAP_SECTION_LAYOUT",
         )
 
-        for index, (table, kind) in enumerate(
-            zip(tables, expected),
-            1,
-        ):
-            actual = classify_table(table)["kind"]
-
+        for index, (actual, kind) in enumerate(zip(kinds, expected), 1):
             if actual != kind:
                 raise ValueError(
                     f"Table {index}: expected "
                     f"{kind}, found {actual}."
                 )
 
-        sections = tuple(
-            heading(table)
-            for table in tables[1:]
+        # A TOC wrapper is selected for conversion, but is not a section
+        # heading or an instructional step in the public plan.
+        sections = (heading(tables[1]),) + tuple(
+            heading(table) for table in tables[step_start:]
         )
 
         if (
@@ -155,6 +159,7 @@ def plan_profile(source, profile=PROFILE_NAME):
             profile,
             tuple(range(1, len(tables) + 1)),
             sections,
+            mixed_overview=mixed,
         )
 
 
