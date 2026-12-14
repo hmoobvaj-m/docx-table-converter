@@ -105,7 +105,7 @@ def value_parts(runs):
     return value, leading_tabs + trailing_tabs
 
 
-def employee_parts(group):
+def employee_parts(group, *, tab_separated=False):
     """Plan paragraph and standalone line-break-separated employee entries."""
 
     first = plain_runs(group[0])
@@ -136,7 +136,22 @@ def employee_parts(group):
         runs = first[offset:] if index == 0 else plain_runs(paragraph)
         line = []
 
-        for run in runs:
+        for run_index, run in enumerate(runs):
+            # MM uses four tabs (three tab-only runs, followed by a tab
+            # and text in one run) between two complete name/role values.
+            if (
+                tab_separated and line and raw_text(run) == ""
+                and layout_only(run, "tab")
+                and re.fullmatch(r"[^()]+\([^()]+\)\s*", "".join(raw_text(r) for r in line))
+                and run_index + 3 < len(runs)
+                and all(layout_only(r, "tab") and len(r.findall(w_tag("tab"))) == 1
+                        for r in runs[run_index:run_index + 3])
+                and [c.tag for c in runs[run_index + 3] if c.tag != w_tag("rPr")]
+                == [w_tag("tab"), w_tag("t")]
+            ):
+                value, tabs = value_parts(line)
+                items.append((paragraph, tuple(line), value, tabs))
+                line = []
             if layout_only(run, "br") and len(run.findall(w_tag("br"))) == 1:
                 value, tabs = value_parts(line)
                 items.append((paragraph, tuple(line), value, tabs))
@@ -151,7 +166,7 @@ def employee_parts(group):
     return items, separators
 
 
-def employee_group(table):
+def employee_group(table, *, tab_separated=False):
     """Find and validate the Process Overview employee group."""
 
     rows = table.findall(w_tag("tr"))
@@ -189,11 +204,11 @@ def employee_group(table):
             continue
         break
 
-    employee_parts(group)
+    employee_parts(group, tab_separated=tab_separated)
     return tuple(group)
 
 
-def normalize_employees(group, numbering, levels, import_list, apply_list):
+def normalize_employees(group, numbering, levels, import_list, apply_list, *, tab_separated=False):
     """Replace validated employee alignment with native bullet items."""
 
     if not group:
@@ -209,7 +224,7 @@ def normalize_employees(group, numbering, levels, import_list, apply_list):
     if list(parent)[start:start + len(group)] != list(group):
         raise ValueError("Employee paragraphs are not contiguous.")
 
-    items, separators = employee_parts(group)
+    items, separators = employee_parts(group, tab_separated=tab_separated)
     before_text = [node.text for p in group for node in p.iter(w_tag("t"))]
     bullet_levels = standalone_bullet_levels(levels)
     num_id = import_list(numbering, bullet_levels)
