@@ -11,6 +11,7 @@ from zipfile import BadZipFile, ZipFile
 from lxml import etree
 
 from .classifier import classify_table
+from .toc_layout import plan_toc_wrapper
 from .sap_section import (
     employee_group,
     normalize_employees,
@@ -68,6 +69,9 @@ def paragraph_payload(root, excluded=()):
 
 def plan_table(table):
     kind = classify_table(table)["kind"]
+
+    if kind == "SAP_TOC_LAYOUT":
+        return plan_toc_wrapper(table)
 
     if kind not in {
         "LABEL_VALUE",
@@ -283,6 +287,7 @@ def convert(
         }
 
         original_payload = paragraph_payload(root, removed_paragraphs)
+        original_controls = [signature(n) for n in root.iter(w_tag("sdt"))]
 
         numbering = package.xml(NUMBERING_PART)
 
@@ -359,6 +364,9 @@ def convert(
 
         if paragraph_payload(root) != original_payload or list(body) != expected_body:
             raise ValueError("Paragraph content or order changed unexpectedly.")
+
+        if [signature(n) for n in root.iter(w_tag("sdt"))] != original_controls:
+            raise ValueError("Content control changed unexpectedly.")
 
         if [signature(node) for node in existing_nodes] != original_numbering:
             raise ValueError("Existing numbering changed unexpectedly.")

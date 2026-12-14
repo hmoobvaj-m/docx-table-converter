@@ -4,6 +4,7 @@ from lxml import etree
 
 from .constants import NS, w_tag
 from .sap_layout import classify_sap_layout
+from .toc_layout import toc_wrapper_nodes
 
 METADATA_LABELS = frozenset(
     {
@@ -67,6 +68,13 @@ def has_value(cell) -> bool:
 
 
 def classify_table(table) -> dict:
+    if toc_wrapper_nodes(table) is not None:
+        return result(
+            "SAP_TOC_LAYOUT",
+            "sap_toc_linear",
+            "Verified single-cell native TOC wrapper.",
+        )
+
     sap_candidate = classify_sap_layout(table)
 
     if sap_candidate is not None:
