@@ -4,6 +4,7 @@ import argparse
 import json
 import posixpath
 from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -14,6 +15,7 @@ from .package import DocxPackage
 from .classifier import classify_table
 from .cover_picture import plan_cover_picture
 from .cover_layout import cover_shape_pair, spacer
+from .mixed_overview import mixed_overview_plan
 
 
 STYLES = "word/styles.xml"
@@ -129,6 +131,20 @@ def expected_cover_pictures(body):
         if picture is not None
         else {}
     )
+
+
+def expected_overview_pictures(body):
+    """Authorize only pictures in verified mixed Overview tables."""
+
+    replacements = {}
+
+    for table in body.findall(w_tag("tbl")):
+        plan = mixed_overview_plan(table)
+
+        if plan is not None and plan.anchor is not None:
+            replacements[plan.anchor] = plan.inline
+
+    return replacements
 
 
 def reading_sequence(body, cover, replacements=None):
@@ -442,6 +458,39 @@ def field_stream(body, toc=None):
     return stream
 
 
+def toc_control_signatures(tocs, authorized_toc=None):
+    """Preserve native TOC controls, ignoring only authorized field edits."""
+
+    controls = []
+    seen = set()
+
+    for toc in tocs:
+        control = next(toc["begin"].iterancestors(w_tag("sdt")), None)
+
+        if control is None or control in seen:
+            continue
+
+        seen.add(control)
+        projected = deepcopy(control)
+
+        if authorized_toc is not None:
+            mapping = dict(zip(control.iter(), projected.iter()))
+            begin = mapping.get(authorized_toc["begin"])
+            code = authorized_toc["code"]
+
+            if begin is not None and len(code) == 1 and code[0] in mapping:
+                begin.attrib.pop(w_tag("dirty"), None)
+                instruction = mapping[code[0]]
+                instruction.text = NEW_TOC
+                instruction.attrib.pop(
+                    "{http://www.w3.org/XML/1998/namespace}space", None
+                )
+
+        controls.append(sig(projected))
+
+    return controls
+
+
 def sap_toc_valid(body, styles, toc):
     titles = xp(
         body,
@@ -574,6 +623,7 @@ def validate(
     *,
     sap_cover=False,
     sap_toc=False,
+    sap_overview=False,
 ):
     checks = []
 
@@ -699,6 +749,13 @@ def validate(
             else {}
         )
 
+        overview_replacements = (
+            expected_overview_pictures(old)
+            if sap_overview
+            else {}
+        )
+        replacements.update(overview_replacements)
+
         expressions = (
             (
                 "Drawings",
@@ -728,6 +785,11 @@ def validate(
                 {
                     "expected": len(left),
                     "actual": len(right),
+                    **(
+                        {"authorized_overview_pictures": len(overview_replacements)}
+                        if name == "Drawings"
+                        else {}
+                    ),
                 },
             )
 
@@ -749,6 +811,8 @@ def validate(
 
         old_tocs = toc_field(old)
         new_tocs = toc_field(new)
+
+        valid = False
 
         if sap_toc:
             pair = (
@@ -788,6 +852,12 @@ def validate(
                 "Complex field preservation",
                 field_stream(old) == field_stream(new),
             )
+
+        check(
+            "TOC content controls",
+            toc_control_signatures(old_tocs, old_tocs[0] if valid else None)
+            == toc_control_signatures(new_tocs, new_tocs[0] if valid else None),
+        )
 
         tables = len(xp(new, ".//w:tbl"))
 
@@ -904,6 +974,11 @@ def main(argv=None, *, prog=None):
         "--sap-toc", action="store_true"
     )
 
+    parser.add_argument(
+        "--sap-overview", action="store_true",
+        help="Authorize verified mixed SAP Overview picture positioning changes",
+    )
+
     if prog is not None:
         parser.prog = prog
 
@@ -915,6 +990,7 @@ def main(argv=None, *, prog=None):
             args.converted,
             sap_cover=args.sap_cover,
             sap_toc=args.sap_toc,
+            sap_overview=args.sap_overview,
         )
 
         if args.report:
