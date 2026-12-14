@@ -11,6 +11,9 @@ from lxml import etree
 
 from .constants import DOCUMENT_PART, NUMBERING_PART, NS, w_tag
 from .package import DocxPackage
+from .classifier import classify_table
+from .cover_picture import plan_cover_picture
+from .cover_layout import cover_shape_pair, spacer
 
 
 STYLES = "word/styles.xml"
@@ -18,7 +21,6 @@ RELS = "word/_rels/document.xml.rels"
 
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
 DECOR = "{http://schemas.microsoft.com/office/drawing/2017/decorative}decorative"
 
 OLD_TOC = r'TOC \o "1-3" \h \z \u'
@@ -59,107 +61,80 @@ def inside(node, wrappers):
 
 
 def cover_wrappers(body):
-    """Recognize only the two known SAP floating cover rectangles."""
+    """Authorize only the verified leading cover wrapper pair.
 
-    matches = {}
+    Recognition is shared; preservation comparisons remain independent.
+    """
+
+    candidates = []
+
+    known_names = {
+        "Rectangle 2",
+        "Rectangle 3",
+        "Rectangle 7",
+        "Rectangle 8",
+    }
 
     for p in body:
-        if (
-            p.tag != w_tag("p")
-            or xp(p, "./w:pPr/w:pStyle")
+        if spacer(p):
+            continue
+
+        if p.tag != w_tag("p"):
+            break
+
+        names = xp(
+            p,
+            "./w:r/mc:AlternateContent/mc:Choice/"
+            "w:drawing/wp:anchor/wp:docPr/@name",
+        )
+
+        if not any(
+            name in known_names
+            for name in names
         ):
             break
 
+        candidates.append(p)
+
+    if not candidates:
+        return set()
+
+    cover_shape_pair(candidates)
+
+    return {
+        wrapper
+        for p in candidates
         for wrapper in xp(
-            p, "./w:r/mc:AlternateContent"
-        ):
-            anchors = xp(
-                wrapper,
-                "./mc:Choice/w:drawing/wp:anchor",
-            )
-
-            rects = xp(
-                wrapper,
-                "./mc:Fallback/w:pict/v:rect",
-            )
-
-            if len(anchors) != 1 or len(rects) != 1:
-                continue
-
-            anchor, rect = anchors[0], rects[0]
-
-            names = xp(anchor, "./wp:docPr/@name")
-
-            if names not in (
-                ["Rectangle 2"],
-                ["Rectangle 3"],
-            ):
-                continue
-
-            name = names[0]
-
-            color = {
-                "Rectangle 2": "#d8d8d8",
-                "Rectangle 3": "#943634",
-            }[name]
-
-            primary = xp(anchor, ".//w:t/text()")
-            fallback = xp(rect, ".//w:t/text()")
-
-            if (
-                name in matches
-                or len(wrapper) != 2
-                or len(xp(wrapper, ".//w:drawing")) != 1
-                or len(xp(wrapper, ".//w:pict")) != 1
-                or rect.get("fillcolor") != color
-                or rect.get("id") != name
-                or xp(
-                    anchor, ".//a:graphicData/@uri"
-                ) != [WPS]
-                or xp(
-                    anchor, ".//a:prstGeom/@prst"
-                ) != ["rect"]
-                or primary != fallback
-                or (
-                    name == "Rectangle 2"
-                    and not any(t.strip() for t in primary)
-                )
-                or (
-                    name == "Rectangle 3"
-                    and any(t.strip() for t in primary)
-                )
-                or xp(
-                    wrapper,
-                    ".//@r:* | .//@descr | .//@title | .//@alt",
-                )
-                or xp(
-                    wrapper,
-                    ".//w:fldChar | .//w:instrText | "
-                    ".//w:bookmarkStart | .//w:bookmarkEnd | "
-                    ".//w:sym | .//w:hyperlink | "
-                    ".//w:object | .//w:fldSimple | "
-                    ".//w:numPr",
-                )
-            ):
-                raise ValueError(
-                    "Unverified SAP cover rectangle."
-                )
-
-            matches[name] = wrapper
-
-    if matches and set(matches) != {
-        "Rectangle 2",
-        "Rectangle 3",
-    }:
-        raise ValueError(
-            "Incomplete SAP cover rectangle pair."
+            p,
+            "./w:r/mc:AlternateContent",
         )
+    }
 
-    return set(matches.values())
+
+def expected_cover_pictures(body):
+    """Compute authorized picture replacements from the original source."""
+
+    table = body.find(w_tag("tbl"))
+
+    if (
+        table is None
+        or classify_table(table)["kind"] != "SAP_COVER_PAGE"
+    ):
+        return {}
+
+    picture = plan_cover_picture(table)
+
+    return (
+        {picture.anchor: picture.inline}
+        if picture is not None
+        else {}
+    )
 
 
-def reading_sequence(body, cover):
+def reading_sequence(body, cover, replacements=None):
     """Compare the relative order of text and embedded objects."""
+
+    replacements = replacements or {}
 
     result = []
 
@@ -180,7 +155,10 @@ def reading_sequence(body, cover):
                 result.append(("text", value))
 
         elif not inside(node, cover):
-            result.append(("object", sig(node)))
+            result.append((
+                "object",
+                sig(replacements.get(node, node)),
+            ))
 
     return result
 
@@ -202,9 +180,11 @@ def text_sequence(body, cover):
     return values
 
 
-def elements(body, expression, excluded=()):
+def elements(body, expression, excluded=(), replacements=None):
+    replacements = replacements or {}
+
     return [
-        sig(node)
+        sig(replacements.get(node, node))
         for node in xp(body, expression)
         if not inside(node, excluded)
     ]
@@ -713,6 +693,12 @@ def validate(
             },
         )
 
+        replacements = (
+            expected_cover_pictures(old)
+            if sap_cover
+            else {}
+        )
+
         expressions = (
             (
                 "Drawings",
@@ -728,7 +714,12 @@ def validate(
         )
 
         for name, expression in expressions:
-            left = elements(old, expression, cover)
+            left = elements(
+                old,
+                expression,
+                cover,
+                replacements,
+            )
             right = elements(new, expression)
 
             check(
@@ -742,7 +733,7 @@ def validate(
 
         check(
             "Text and object sequence",
-            reading_sequence(old, cover)
+            reading_sequence(old, cover, replacements)
             == reading_sequence(new, ()),
         )
 

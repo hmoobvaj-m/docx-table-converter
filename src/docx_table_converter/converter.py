@@ -23,6 +23,10 @@ from .sap_instructional import (
     standalone_bullet_levels,
 )
 from .cover_layout import normalize_cover
+from .cover_picture import (
+    apply_cover_picture,
+    plan_cover_picture,
+)
 from .constants import DOCUMENT_PART, NS, NUMBERING_PART, w_tag
 from .numbering import import_list, load_reference_levels
 from .package import DocxPackage
@@ -264,6 +268,13 @@ def convert(
 
         plans = [(tables[i - 1], plan_table(tables[i - 1])) for i in sorted(selected)]
 
+        cover_pictures = [
+            picture
+            for table, _ in plans
+            if classify_table(table)["kind"] == "SAP_COVER_PAGE"
+            and (picture := plan_cover_picture(table)) is not None
+        ]
+
         removed_paragraphs = {
             paragraph
             for _, plan in plans
@@ -352,10 +363,18 @@ def convert(
         if [signature(node) for node in existing_nodes] != original_numbering:
             raise ValueError("Existing numbering changed unexpectedly.")
 
+        for picture in cover_pictures:
+            apply_cover_picture(picture)
+
         layout_report = {}
 
         if normalize_cover_layout:
             layout_report = normalize_cover(root)
+
+        if cover_pictures:
+            layout_report["cover_pictures_inlined"] = len(
+                cover_pictures
+            )
 
         if section_groups:
             layout_report["section_employee_bullets_created"] = sum(
@@ -594,7 +613,6 @@ def main(argv=None, *, prog=None):
     args = parser.parse_args(argv)
 
     if args.profile is not None:
-        from zipfile import BadZipFile
         from lxml.etree import XMLSyntaxError
         from .profiles import ProfileValidationError, run_profile
 
