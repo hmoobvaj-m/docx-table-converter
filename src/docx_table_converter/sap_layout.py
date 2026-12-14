@@ -248,6 +248,38 @@ def cover_matches(cells, picture=None):
     )
 
 
+def challenge_split_rows(cells, shapes):
+    """Recognize the observed three-row Challenge content/closing variants."""
+
+    full = ((3,), 0)
+    split = ((2, 1), 0)
+
+    if tuple(shapes[2:]) not in {
+        (full, split, full),
+        (full, split, split),
+        (split, full, split),
+    }:
+        return False
+
+    def blank(cell):
+        paragraphs = cell.findall(w_tag("p"))
+        return (
+            len(paragraphs) == 1
+            and all(child.tag == w_tag("pPr") for child in paragraphs[0])
+            and not text(cell)
+        )
+
+    # The extra cells in these variants are layout-only. They are retained
+    # by the existing section planner, not discarded or converted to bullets.
+    return (
+        bool(text(cells[2][0]))
+        and all(blank(cell) for cell in cells[2][1:])
+        and all(blank(cell) for cell in cells[3])
+        and not text(cells[4][0])
+        and all(blank(cell) for cell in cells[4][1:])
+    )
+
+
 def classify_sap_layout(table):
     """Return a candidate or None; never authorize transformation."""
 
@@ -300,7 +332,13 @@ def classify_sap_layout(table):
     if width not in (3, 4) or len(rows) < 3:
         return None
 
-    if shapes[0] != ((1, width - 1), 0) or shapes[1] != ((2, 1), width - 3):
+    if shapes[0] != ((1, width - 1), 0):
+        return None
+
+    standard_metadata = shapes[1] == ((2, 1), width - 3)
+    wide_metadata = width == 4 and shapes[1] == ((2, 2), 0)
+
+    if not (standard_metadata or wide_metadata):
         return None
 
     heading = cells[0][1].findall(w_tag("p"))
@@ -317,7 +355,8 @@ def classify_sap_layout(table):
 
     # Repeated instructional and supplemental columns.
     if (
-        re.match(r"^Step\s+\d+\s*:", title, re.I)
+        standard_metadata
+        and re.match(r"^Step\s+\d+\s*:", title, re.I)
         and re.match(r"^Task\b", meta, re.I)
         and all(shape == ((2, 1), width - 3) for shape in shapes[2:])
     ):
@@ -327,19 +366,42 @@ def classify_sap_layout(table):
             "Step heading, task/time metadata and " "repeated main/margin grid.",
         )
 
-    # Process overview and challenge sections.
+    # Verified Challenge layouts with split content/spacer/closing rows.
     if (
         width == 3
+        and standard_metadata
+        and re.fullmatch(r"(?:\w+\s+)*challenge", title, re.I)
+        and re.match(r"^Learning Objective\b", meta, re.I)
+        and challenge_split_rows(cells, shapes)
+    ):
+        return candidate(
+            "SAP_SECTION_LAYOUT",
+            "sap_section_linear",
+            "Challenge heading, objective/time metadata and verified split rows.",
+        )
+
+    # Process overview and challenge sections.
+    if (
+        re.match(r"^Learning Objective\b", meta, re.I)
         and (
-            title.casefold() == "process overview"
-            or re.fullmatch(
-                r"(?:\w+\s+)*challenge",
-                title,
-                re.I,
+            (
+                width == 3
+                and standard_metadata
+                and (
+                    title.casefold() == "process overview"
+                    or re.fullmatch(r"(?:\w+\s+)*challenge", title, re.I)
+                )
+                and all(shape == ((3,), 0) for shape in shapes[2:])
+            )
+            or (
+                wide_metadata
+                and title.casefold() == "process overview"
+                and all(
+                    shape in {((3,), 1), ((4,), 0)}
+                    for shape in shapes[2:]
+                )
             )
         )
-        and re.match(r"^Learning Objective\b", meta, re.I)
-        and all(shape == ((3,), 0) for shape in shapes[2:])
     ):
         return candidate(
             "SAP_SECTION_LAYOUT",
