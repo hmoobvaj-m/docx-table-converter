@@ -248,6 +248,38 @@ def cover_matches(cells, picture=None):
     )
 
 
+def challenge_split_rows(cells, shapes):
+    """Recognize the observed three-row Challenge content/closing variants."""
+
+    full = ((3,), 0)
+    split = ((2, 1), 0)
+
+    if tuple(shapes[2:]) not in {
+        (full, split, full),
+        (full, split, split),
+        (split, full, split),
+    }:
+        return False
+
+    def blank(cell):
+        paragraphs = cell.findall(w_tag("p"))
+        return (
+            len(paragraphs) == 1
+            and all(child.tag == w_tag("pPr") for child in paragraphs[0])
+            and not text(cell)
+        )
+
+    # The extra cells in these variants are layout-only. They are retained
+    # by the existing section planner, not discarded or converted to bullets.
+    return (
+        bool(text(cells[2][0]))
+        and all(blank(cell) for cell in cells[2][1:])
+        and all(blank(cell) for cell in cells[3])
+        and not text(cells[4][0])
+        and all(blank(cell) for cell in cells[4][1:])
+    )
+
+
 def classify_sap_layout(table):
     """Return a candidate or None; never authorize transformation."""
 
@@ -332,6 +364,20 @@ def classify_sap_layout(table):
             "SAP_INSTRUCTIONAL_LAYOUT",
             "sap_instructional_linear",
             "Step heading, task/time metadata and " "repeated main/margin grid.",
+        )
+
+    # Verified Challenge layouts with split content/spacer/closing rows.
+    if (
+        width == 3
+        and standard_metadata
+        and re.fullmatch(r"(?:\w+\s+)*challenge", title, re.I)
+        and re.match(r"^Learning Objective\b", meta, re.I)
+        and challenge_split_rows(cells, shapes)
+    ):
+        return candidate(
+            "SAP_SECTION_LAYOUT",
+            "sap_section_linear",
+            "Challenge heading, objective/time metadata and verified split rows.",
         )
 
     # Process overview and challenge sections.
