@@ -11,6 +11,8 @@ from lxml import etree
 
 from .constants import DOCUMENT_PART, NUMBERING_PART, NS, w_tag
 from .package import DocxPackage
+from .classifier import classify_table
+from .cover_picture import plan_cover_picture
 from .cover_layout import cover_shape_pair, spacer
 
 
@@ -109,8 +111,30 @@ def cover_wrappers(body):
     }
 
 
-def reading_sequence(body, cover):
+def expected_cover_pictures(body):
+    """Compute authorized picture replacements from the original source."""
+
+    table = body.find(w_tag("tbl"))
+
+    if (
+        table is None
+        or classify_table(table)["kind"] != "SAP_COVER_PAGE"
+    ):
+        return {}
+
+    picture = plan_cover_picture(table)
+
+    return (
+        {picture.anchor: picture.inline}
+        if picture is not None
+        else {}
+    )
+
+
+def reading_sequence(body, cover, replacements=None):
     """Compare the relative order of text and embedded objects."""
+
+    replacements = replacements or {}
 
     result = []
 
@@ -131,7 +155,10 @@ def reading_sequence(body, cover):
                 result.append(("text", value))
 
         elif not inside(node, cover):
-            result.append(("object", sig(node)))
+            result.append((
+                "object",
+                sig(replacements.get(node, node)),
+            ))
 
     return result
 
@@ -153,9 +180,11 @@ def text_sequence(body, cover):
     return values
 
 
-def elements(body, expression, excluded=()):
+def elements(body, expression, excluded=(), replacements=None):
+    replacements = replacements or {}
+
     return [
-        sig(node)
+        sig(replacements.get(node, node))
         for node in xp(body, expression)
         if not inside(node, excluded)
     ]
@@ -664,6 +693,12 @@ def validate(
             },
         )
 
+        replacements = (
+            expected_cover_pictures(old)
+            if sap_cover
+            else {}
+        )
+
         expressions = (
             (
                 "Drawings",
@@ -679,7 +714,12 @@ def validate(
         )
 
         for name, expression in expressions:
-            left = elements(old, expression, cover)
+            left = elements(
+                old,
+                expression,
+                cover,
+                replacements,
+            )
             right = elements(new, expression)
 
             check(
@@ -693,7 +733,7 @@ def validate(
 
         check(
             "Text and object sequence",
-            reading_sequence(old, cover)
+            reading_sequence(old, cover, replacements)
             == reading_sequence(new, ()),
         )
 

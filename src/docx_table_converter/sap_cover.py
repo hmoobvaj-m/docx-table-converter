@@ -1,6 +1,7 @@
 """Conversion planning for SAP training-document cover pages."""
 
 from .constants import w_tag
+from .cover_picture import plan_cover_picture
 from .sap_layout import (
     cover_content_cells,
     is_plain_cover_spacer,
@@ -75,6 +76,13 @@ def plan_cover(table) -> list:
             "or four with a verified spacer."
         )
 
+    picture = plan_cover_picture(table)
+
+    if xp(table, ".//wp:anchor") and picture is None:
+        raise ValueError(
+            "Unsupported floating cover picture."
+        )
+
     plan = []
     category_started = False
 
@@ -82,7 +90,18 @@ def plan_cover(table) -> list:
     for paragraph in cells[0].findall(w_tag("p")):
         paragraph_style = style(paragraph)
 
-        if (
+        if picture is not None and paragraph is picture.date:
+            if not category_started:
+                raise ValueError(
+                    "Metadata date precedes its category."
+                )
+
+            plan.append((paragraph, 1))
+
+        elif picture is not None and paragraph is picture.paragraph:
+            plan.append((paragraph, None))
+
+        elif (
             is_plain_cover_spacer(paragraph)
             and paragraph_style != "Text2Cover"
         ):

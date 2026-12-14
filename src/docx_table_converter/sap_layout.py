@@ -5,6 +5,7 @@ import re
 from lxml import etree
 
 from .constants import NS, w_tag
+from .cover_picture import plan_cover_picture
 
 
 def xp(node, expression):
@@ -170,7 +171,7 @@ def cover_heading_key(value):
     )
 
 
-def cover_matches(cells):
+def cover_matches(cells, picture=None):
     cells = cover_content_cells(cells)
 
     if cells is None:
@@ -183,6 +184,19 @@ def cover_matches(cells):
 
     for p in paragraphs:
         value = text(p)
+
+        if picture is not None and p is picture.date:
+            if not labels or labels[-1] != "last update":
+                return False
+
+            has_value = True
+            continue
+
+        if picture is not None and p is picture.paragraph:
+            if not has_value:
+                return False
+
+            continue
 
         if is_plain_cover_spacer(p):
             continue
@@ -239,7 +253,7 @@ def classify_sap_layout(table):
 
     if xp(
         table,
-        ".//w:tbl | .//w:vMerge | .//w:hMerge | " ".//wp:anchor | .//w:object",
+        ".//w:tbl | .//w:vMerge | .//w:hMerge | .//w:object",
     ):
         return None
 
@@ -263,17 +277,25 @@ def classify_sap_layout(table):
     if any(shape is None for shape in shapes):
         return None
 
+    picture = plan_cover_picture(table)
+
+    if xp(table, ".//wp:anchor") and picture is None:
+        return None
+
     # Cover-page metadata and introductory sections.
     if (
         width in (3, 4)
         and shapes == [((1,) * width, 0)]
-        and cover_matches(cells[0])
+        and cover_matches(cells[0], picture)
     ):
         return candidate(
             "SAP_COVER_PAGE",
             "sap_cover_list",
             "Cover styles and recognized metadata groups.",
         )
+
+    if xp(table, ".//wp:anchor"):
+        return None
 
     if width not in (3, 4) or len(rows) < 3:
         return None
