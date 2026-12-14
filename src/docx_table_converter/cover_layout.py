@@ -215,9 +215,47 @@ def shape(paragraph, name, color, title_box):
         )
     }
 
+    outer_formatting = {
+        w_tag("rFonts"): {
+            w_tag("ascii"),
+            w_tag("hAnsi"),
+            w_tag("cs"),
+        },
+        **{
+            w_tag(name): {w_tag("val")}
+            for name in ("kern", "sz", "szCs")
+        },
+    }
+
+    def known_outer_formatting(node):
+        attributes = outer_formatting.get(node.tag)
+
+        if attributes is None:
+            return False
+
+        parent = node.getparent()
+
+        return (
+            parent.tag == w_tag("rPr")
+            and parent.getparent() is run
+            and len(node) == 0
+            and not (node.text or "").strip()
+            and not (node.tail or "").strip()
+            and set(node.attrib) == attributes
+            and all(value.strip() for value in node.attrib.values())
+            and (
+                node.tag == w_tag("rFonts")
+                or (
+                    node.get(w_tag("val")).isascii()
+                    and node.get(w_tag("val")).isdecimal()
+                )
+            )
+        )
+
     require(
         all(
             node.tag in allowed_outside
+            or known_outer_formatting(node)
             for node in xp(
                 paragraph,
                 ".//w:*[not(ancestor::w:txbxContent)]",
