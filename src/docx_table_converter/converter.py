@@ -12,6 +12,7 @@ from lxml import etree
 
 from .classifier import classify_table
 from .toc_layout import plan_toc_wrapper
+from .mixed_overview import mixed_overview_plan, plan_mixed_overview
 from .sap_section import (
     employee_group,
     normalize_employees,
@@ -69,6 +70,9 @@ def paragraph_payload(root, excluded=()):
 
 def plan_table(table):
     kind = classify_table(table)["kind"]
+
+    if kind == "SAP_MIXED_OVERVIEW_TOC_LAYOUT":
+        return plan_mixed_overview(table)
 
     if kind == "SAP_TOC_LAYOUT":
         return plan_toc_wrapper(table)
@@ -279,6 +283,12 @@ def convert(
             and (picture := plan_cover_picture(table)) is not None
         ]
 
+        mixed_overviews = [
+            plan for table, _ in plans
+            if classify_table(table)["kind"] == "SAP_MIXED_OVERVIEW_TOC_LAYOUT"
+            and (plan := mixed_overview_plan(table)) is not None
+        ]
+
         removed_paragraphs = {
             paragraph
             for _, plan in plans
@@ -320,10 +330,12 @@ def convert(
 
         # Transform the existing XML nodes in place.
         section_groups = [
-            employee_group(table)
+            (employee_group(table), False)
             for table, _ in plans
             if classify_table(table)["kind"] == "SAP_SECTION_LAYOUT"
         ]
+
+        section_groups.extend((plan.group, plan.tab_separated) for plan in mixed_overviews)
 
         for table, plan in plans:
             instructional = classify_table(table)["kind"] == "SAP_INSTRUCTIONAL_LAYOUT"
@@ -376,8 +388,16 @@ def convert(
 
         layout_report = {}
 
+        for plan in mixed_overviews:
+            if plan.anchor is not None:
+                plan.anchor.getparent().replace(plan.anchor, plan.inline)
+        if mixed_overviews:
+            layout_report["overview_pictures_inlined"] = sum(
+                plan.anchor is not None for plan in mixed_overviews
+            )
+
         if normalize_cover_layout:
-            layout_report = normalize_cover(root)
+            layout_report.update(normalize_cover(root))
 
         if cover_pictures:
             layout_report["cover_pictures_inlined"] = len(
@@ -392,8 +412,9 @@ def convert(
                     levels,
                     import_list,
                     apply_list,
+                    tab_separated=tab_separated,
                 )
-                for group in section_groups
+                for group, tab_separated in section_groups
             )
 
         if normalize_pagination_layout:

@@ -5,6 +5,7 @@ from lxml import etree
 from .constants import NS, w_tag
 from .sap_layout import classify_sap_layout
 from .toc_layout import toc_wrapper_nodes
+from .mixed_overview import mixed_overview_plan
 
 METADATA_LABELS = frozenset(
     {
@@ -73,6 +74,13 @@ def classify_table(table) -> dict:
             "SAP_TOC_LAYOUT",
             "sap_toc_linear",
             "Verified single-cell native TOC wrapper.",
+        )
+
+    if mixed_overview_plan(table) is not None:
+        return result(
+            "SAP_MIXED_OVERVIEW_TOC_LAYOUT",
+            "sap_mixed_overview_toc_linear",
+            "Verified mixed Process Overview and native TOC layout.",
         )
 
     sap_candidate = classify_sap_layout(table)

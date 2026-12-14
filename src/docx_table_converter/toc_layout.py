@@ -63,6 +63,76 @@ def valid_fields(control):
     return not stack and outer == 1 and nested > 0
 
 
+def inline_frame(frame):
+    """Recognize only the observed inline-aligned frame properties."""
+    return (
+        frame.tag == w_tag('framePr')
+        and frame.getparent().tag == w_tag('pPr')
+        and frame.getparent().getparent().tag == w_tag('p')
+        and not len(frame)
+        and not (frame.text or '').strip()
+        and not (frame.tail or '').strip()
+        and dict(frame.attrib) == {w_tag(k): v for k, v in {
+            'hSpace': '0', 'wrap': 'auto', 'vAnchor': 'margin',
+            'hAnchor': 'text', 'yAlign': 'inline',
+        }.items()}
+    )
+
+
+def valid_toc_control(control, *, framed=False):
+    """Validate a native TOC, preserving its complete original XML."""
+    if control.attrib or [n.tag for n in control] not in (
+        [w_tag('sdtPr'), w_tag('sdtContent')],
+        [w_tag('sdtPr'), w_tag('sdtEndPr'), w_tag('sdtContent')],
+    ):
+        return False
+    props = control[0]
+    content = control[-1]
+    if not children_only(props, 'rPr', 'id', 'docPartObj'):
+        return False
+    docparts = props.findall(w_tag('docPartObj'))
+    ids = props.findall(w_tag('id'))
+    if len(docparts) != 1 or len(ids) != 1 or not re.fullmatch(r'-?\d+', ids[0].get(w_tag('val'), '')):
+        return False
+    part = docparts[0]
+    if [n.tag for n in part] != [w_tag('docPartGallery'), w_tag('docPartUnique')]:
+        return False
+    if part[0].get(w_tag('val')) != 'Table of Contents':
+        return False
+    # Allow only the observed text, field, hyperlink and formatting markup.
+    allowed = tags('sdt', 'sdtPr', 'sdtEndPr', 'sdtContent', 'docPartObj',
+                   'docPartGallery', 'docPartUnique', 'id', 'p', 'pPr', 'pStyle',
+                   'r', 'rPr', 'rStyle', 'rFonts', 'b', 'bCs', 'color', 'sz',
+                   'szCs', 'lang', 'noProof', 'webHidden', 't', 'tab', 'hyperlink',
+                   'fldChar', 'instrText')
+    if not len(content) or not children_only(content, 'p'):
+        return False
+    if framed:
+        allowed |= tags('framePr', 'lastRenderedPageBreak')
+        frames = list(control.iter(w_tag('framePr')))
+        if len(content) < 2 or len(frames) != 2 or any(
+            not inline_frame(frame)
+            or frame.getparent().getparent() is not content[index]
+            for index, frame in enumerate(frames)
+        ):
+            return False
+    if any(n.tag not in allowed for n in control.iter()):
+        return False
+    if framed and (any(n.tag != w_tag('pPr') for n in content[0])
+                   or content[0].find(f"{w_tag('pPr')}/{w_tag('pStyle')}") is None
+                   or content[0].find(f"{w_tag('pPr')}/{w_tag('pStyle')}").get(w_tag('val')) != 'TOCHeading'):
+        return False
+    first = content[1] if framed else content[0]
+    title = ''.join(n.text or '' for n in first.iter(w_tag('t'))).strip()
+    if title != 'Table of Contents' or first.find(f"{w_tag('pPr')}/{w_tag('pStyle')}") is None:
+        return False
+    if first.find(f"{w_tag('pPr')}/{w_tag('pStyle')}").get(w_tag('val')) != 'TOCHeading':
+        return False
+    if not valid_fields(control):
+        return False
+    return True
+
+
 def toc_wrapper_nodes(table):
     """Return original body-level blocks, or None for unsupported structures."""
     parent = table.getparent()
@@ -100,41 +170,7 @@ def toc_wrapper_nodes(table):
            for n in (table, grid, grid[0], row, cell, *blocks)):
         return None
     control = blocks[0]
-    if control.attrib or [n.tag for n in control] not in (
-        [w_tag('sdtPr'), w_tag('sdtContent')],
-        [w_tag('sdtPr'), w_tag('sdtEndPr'), w_tag('sdtContent')],
-    ):
-        return None
-    props = control[0]
-    content = control[-1]
-    if not children_only(props, 'rPr', 'id', 'docPartObj'):
-        return None
-    docparts = props.findall(w_tag('docPartObj'))
-    ids = props.findall(w_tag('id'))
-    if len(docparts) != 1 or len(ids) != 1 or not re.fullmatch(r'-?\d+', ids[0].get(w_tag('val'), '')):
-        return None
-    part = docparts[0]
-    if [n.tag for n in part] != [w_tag('docPartGallery'), w_tag('docPartUnique')]:
-        return None
-    if part[0].get(w_tag('val')) != 'Table of Contents':
-        return None
-    # Allow only the observed text, field, hyperlink and formatting markup.
-    allowed = tags('sdt', 'sdtPr', 'sdtEndPr', 'sdtContent', 'docPartObj',
-                   'docPartGallery', 'docPartUnique', 'id', 'p', 'pPr', 'pStyle',
-                   'r', 'rPr', 'rStyle', 'rFonts', 'b', 'bCs', 'color', 'sz',
-                   'szCs', 'lang', 'noProof', 'webHidden', 't', 'tab', 'hyperlink',
-                   'fldChar', 'instrText')
-    if any(n.tag not in allowed for n in control.iter()):
-        return None
-    if not len(content) or not children_only(content, 'p'):
-        return None
-    first = content[0]
-    title = ''.join(n.text or '' for n in first.iter(w_tag('t'))).strip()
-    if title != 'Table of Contents' or first.find(f"{w_tag('pPr')}/{w_tag('pStyle')}") is None:
-        return None
-    if first.find(f"{w_tag('pPr')}/{w_tag('pStyle')}").get(w_tag('val')) != 'TOCHeading':
-        return None
-    if not valid_fields(control):
+    if not valid_toc_control(control):
         return None
     for p in blocks[1:]:
         if not children_only(p, 'pPr') or any(n.tag not in tags('p', 'pPr', 'pStyle', 'jc', 'rPr', 'rFonts', 'b', 'sz') for n in p.iter()):
