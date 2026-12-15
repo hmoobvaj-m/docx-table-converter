@@ -98,7 +98,17 @@ def plan_instructional(table):
     plan = []
 
     for row_index, row in enumerate(table.findall(w_tag("tr"))):
-        main, margin = row.findall(w_tag("tc"))
+        cells = row.findall(w_tag("tc"))
+
+        if len(cells) == 1:
+            # Classification has authorized only EAM's merged spacer row.
+            # Keep its paragraph intact; it is not a supplemental list item.
+            if row_index != 2:
+                raise ValueError("Unexpected single-cell instructional row.")
+            plan.extend((p, None) for p in cells[0].findall(w_tag("p")))
+            continue
+
+        main, margin = cells
 
         # Preserve main-column paragraphs in their original order.
         plan.extend((p, None) for p in main.findall(w_tag("p")))

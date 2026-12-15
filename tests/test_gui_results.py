@@ -187,3 +187,30 @@ def test_invalid_report(tmp_path, content):
 
     with pytest.raises(ValueError):
         load_report(path)
+
+
+@pytest.mark.parametrize("kind", ["SAP_TOC_LAYOUT", "SAP_MIXED_OVERVIEW_TOC_LAYOUT"])
+def test_toc_classification_display(kind):
+    data = {
+        "top_level_tables": 1,
+        "tables": [{
+            "number": 1,
+            "rows": 1,
+            "classification": {"kind": kind, "requires_review": True, "reason": "Verified candidate"},
+        }],
+    }
+    original = deepcopy(data)
+    result = build_sections(data)
+    assert result["Tables"][1][0] == ("1", kind, "1", "Yes", "Verified candidate")
+    assert data == original
+
+
+def test_overview_transformation_counter_display(validation):
+    data = {
+        "conversion": {"converted_tables": 2, "overview_pictures_inlined": 1},
+        "validation": validation,
+    }
+    original = deepcopy(data)
+    result = build_sections(data)
+    assert ("Overview pictures inlined", "1") in result["Transformations"][1]
+    assert data == original

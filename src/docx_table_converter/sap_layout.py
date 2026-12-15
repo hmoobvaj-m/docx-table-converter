@@ -171,6 +171,16 @@ def cover_heading_key(value):
     )
 
 
+def story_cover(cells):
+    """Identify the distinct company-background cover by its metadata and Notes."""
+    if len(cells) != 3:
+        return False
+    paragraphs = cells[0].findall(w_tag("p"))
+    return (any(style(p) == "Text2Cover" and text(p) == "Company Background" for p in paragraphs)
+            and any(style(p) == "Heading2Cover" and text(p).casefold() == "notes"
+                    for p in cells[2].findall(w_tag("p"))))
+
+
 def cover_matches(cells, picture=None):
     cells = cover_content_cells(cells)
 
@@ -243,7 +253,7 @@ def cover_matches(cells, picture=None):
         )
         for cell, heading in zip(
             cells[1:],
-            ("motivation", "prerequisites"),
+            ("motivation", "notes" if story_cover(cells) else "prerequisites"),
         )
     )
 
@@ -278,6 +288,78 @@ def challenge_split_rows(cells, shapes):
         and not text(cells[4][0])
         and all(blank(cell) for cell in cells[4][1:])
     )
+
+
+def instructional_grid_variant(cells, shapes, width):
+    """Match observed step-table grid variations, not arbitrary merged tables."""
+
+    if len(cells) < 4 or len(cells[0]) != 2 or len(cells[1]) != 2:
+        return False
+
+    heading = cells[0][1].findall(w_tag("p"))
+    if (
+        len(heading) != 1
+        or style(heading[0]) != "Heading1"
+        or text(cells[0][0])
+        or not re.fullmatch(r"Step\s+\d+\s*:\s*.+", text(heading[0]), re.I)
+        or not re.match(r"^Tasks?\b", text(cells[1][0]), re.I)
+        or not re.fullmatch(r"Time\s+\d+\s+min", text(cells[1][1]), re.I)
+    ):
+        return False
+
+    def blank(cell):
+        paragraphs = cell.findall(w_tag("p"))
+        return (
+            len(paragraphs) == 1
+            and all(child.tag == w_tag("pPr") for child in paragraphs[0])
+            and not text(cell)
+            and not xp(cell, ".//w:sectPr | .//w:numPr | .//w:framePr | .//w:pPrChange")
+        )
+
+    # EAM: one full-width, formatting-only spacer immediately after metadata.
+    if width == 3:
+        return (
+            shapes[:3] == [((1, 2), 0), ((2, 1), 0), ((3,), 0)]
+            and blank(cells[2][0])
+            and all(shape == ((2, 1), 0) for shape in shapes[3:])
+        )
+
+    # The wider variants retain exactly two physical cells per row.
+    if not all(len(group) == 2 for group in cells):
+        return False
+    if not re.match(r"^Task\b", text(cells[1][0]), re.I):
+        return False
+
+    if width == 4:
+        mm = (
+            shapes[:3] == [((1, 3), 0), ((2, 2), 0), ((2, 2), 0)]
+            and all(blank(cell) for cell in cells[2])
+            and all(shape == ((2, 1), 1) for shape in shapes[3:])
+        )
+        wm_iv = (
+            shapes[:2] == [((1, 2), 1), ((2, 2), 0)]
+            and all(shape == ((2, 2), 0) for shape in shapes[2:])
+        )
+        return mm or wm_iv
+
+    if width == 5:
+        # PP Step 1: two observed main/margin grid widths.
+        return (
+            shapes[:3] == [((1, 4), 0), ((3, 2), 0), ((3, 2), 0)]
+            and all(blank(cell) for cell in cells[2])
+            and all(shape in {((3, 2), 0), ((2, 2), 1)} for shape in shapes[3:])
+            and ((2, 2), 1) in shapes[3:]
+        )
+
+    if width == 6:
+        # WM I Step 1: omitted trailing grid columns in the metadata rows.
+        return (
+            shapes[:3] == [((1, 3), 2), ((3, 1), 2), ((2, 3), 1)]
+            and all(blank(cell) for cell in cells[2])
+            and all(shape == ((3, 3), 0) for shape in shapes[3:])
+        )
+
+    return False
 
 
 def classify_sap_layout(table):
@@ -328,6 +410,13 @@ def classify_sap_layout(table):
 
     if xp(table, ".//wp:anchor"):
         return None
+
+    if instructional_grid_variant(cells, shapes, width):
+        return candidate(
+            "SAP_INSTRUCTIONAL_LAYOUT",
+            "sap_instructional_linear",
+            "Step metadata and verified main/margin grid variation.",
+        )
 
     if width not in (3, 4) or len(rows) < 3:
         return None

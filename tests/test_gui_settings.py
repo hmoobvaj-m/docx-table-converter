@@ -234,6 +234,10 @@ def test_excluded_fields(
         "workspace/validate/sap_toc"
     )
 
+    assert not saved.contains(
+        "workspace/validate/sap_overview"
+    )
+
     second = app.MainWindow(settings=saved)
 
     try:

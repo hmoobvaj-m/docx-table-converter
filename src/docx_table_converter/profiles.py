@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from .classifier import classify_table
 from .constants import DOCUMENT_PART, NS, w_tag
 from .package import DocxPackage
+from .remaining_layouts import STORY_HEADINGS, CHALLENGE_PATTERN, nested_group, classify_extended
+from .navigation import repair_pp_cache
 
 
 PROFILE_NAME = "sap-case-study"
@@ -24,6 +26,8 @@ class ConversionPlan:
     tables: tuple[int, ...]
     sections: tuple[str, ...]
     mixed_overview: bool = False
+    story: bool = False
+    records: bool = False
 
     def conversion_options(self):
         return {
@@ -32,13 +36,15 @@ class ConversionPlan:
             "normalize_list_formatting": True,
             "normalize_multiline": True,
             "normalize_section_layout": True,
-            "update_toc": True,
+            "update_toc": not self.story,
         }
 
     def validation_options(self):
         return {
             "sap_cover": True,
-            "sap_toc": True,
+            "sap_toc": not self.story,
+            **({"sap_story": True} if self.story else {}),
+            **({"sap_records": True} if self.records else {}),
             **({"sap_overview": True} if self.mixed_overview else {}),
         }
 
@@ -82,16 +88,13 @@ def plan_profile(source, profile=PROFILE_NAME):
 
         tables = body.findall(w_tag("tbl"))
 
-        if len(tables) != len(
-            body.xpath(
-                ".//w:tbl",
-                namespaces=NS,
-            )
-        ):
-            raise ValueError(
-                "Nested or non-top-level tables "
-                "require manual review."
-            )
+        recognized_nested = {
+            group.headers[0].getparent().getparent().getparent()
+            for table in tables if (group := nested_group(table)) is not None
+        }
+        all_tables = set(body.xpath(".//w:tbl", namespaces=NS))
+        if all_tables != set(tables) | recognized_nested:
+            raise ValueError("Nested or non-top-level tables require manual review.")
 
         if len(tables) < 4:
             raise ValueError(
@@ -100,6 +103,31 @@ def plan_profile(source, profile=PROFILE_NAME):
             )
 
         kinds = tuple(classify_table(table)["kind"] for table in tables)
+        # The story has no TOC; its seven named narrative sections are not
+        # numbered case-study steps. Dispatch by verified structure, not name.
+        if (len(tables) == 8 and kinds == ("SAP_COVER_PAGE",) + ("SAP_INSTRUCTIONAL_LAYOUT",) * 7
+                and tuple(heading(table) for table in tables[1:]) == STORY_HEADINGS):
+            from .sap_layout import cover_content_cells, story_cover
+            cells = cover_content_cells(tables[0].find(w_tag("tr")).findall(w_tag("tc")))
+            if cells is None or not story_cover(cells) or body.xpath(
+                ".//w:instrText[contains(., 'TOC ')] | .//w:fldSimple[contains(@w:instr, 'TOC ')]", namespaces=NS
+            ):
+                raise ValueError("Unsupported Global Bike Story cover or TOC.")
+            return ConversionPlan(profile, tuple(range(1, len(tables) + 1)), STORY_HEADINGS, story=True)
+
+        all_selected = tuple(range(1, len(tables) + 1))
+        if "SAP_EMPTY_HEADING_LAYOUT" in kinds:
+            # Exactly one observed PP empty header between Steps 4 and 5.
+            if (len(tables) != 19 or kinds.count("SAP_EMPTY_HEADING_LAYOUT") != 1
+                    or kinds[6] != "SAP_EMPTY_HEADING_LAYOUT"
+                    or heading(tables[-1]) != "PP Challenge"
+                    or not heading(tables[5]).startswith("Step 4:")
+                    or not heading(tables[7]).startswith("Step 5:")):
+                raise ValueError("Unexpected empty section layout.")
+            # Validate the source navigation repair preconditions read-only.
+            repair_pp_cache(body)
+            tables = [table for i, table in enumerate(tables) if i != 6]
+            kinds = tuple(kind for kind in kinds if kind != "SAP_EMPTY_HEADING_LAYOUT")
         mixed = kinds[1] == "SAP_MIXED_OVERVIEW_TOC_LAYOUT"
         wrapped_toc = not mixed and kinds[2] == "SAP_TOC_LAYOUT"
         step_start = 3 if wrapped_toc else 2
@@ -132,7 +160,7 @@ def plan_profile(source, profile=PROFILE_NAME):
             sections[0].casefold()
             != "process overview"
             or not re.fullmatch(
-                r"(?:\w+\s+)*Challenge",
+                CHALLENGE_PATTERN,
                 sections[-1],
                 re.I,
             )
@@ -157,9 +185,10 @@ def plan_profile(source, profile=PROFILE_NAME):
 
         return ConversionPlan(
             profile,
-            tuple(range(1, len(tables) + 1)),
+            all_selected,
             sections,
             mixed_overview=mixed,
+            records=bool(recognized_nested),
         )
 
 

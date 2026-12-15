@@ -3,6 +3,7 @@
 import argparse
 import json
 import posixpath
+import re
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
@@ -16,6 +17,8 @@ from .classifier import classify_table
 from .cover_picture import plan_cover_picture
 from .cover_layout import cover_shape_pair, spacer
 from .mixed_overview import mixed_overview_plan
+from .remaining_layouts import nested_group, add_record_labels, text as layout_text, STORY_HEADINGS
+from .navigation import repair_pp_cache
 
 
 STYLES = "word/styles.xml"
@@ -309,6 +312,73 @@ def valid_bookmarks(body):
             )
         )
     )
+
+
+def native_list_signatures(body, original_ids):
+    """Verify original paragraph-to-list membership and hierarchy, not just IDs."""
+    return [(layout_text(p), sig(props)) for p in xp(body, ".//w:p[w:pPr/w:numPr]")
+            for props in p.findall(f"{w_tag('pPr')}/{w_tag('numPr')}")
+            if xp(props, "./w:numId/@w:val") and xp(props, "./w:numId/@w:val")[0] in original_ids]
+
+
+def record_lists_valid(body, groups, numbering, original_ids):
+    """Every source-derived record must be a decimal category with bullet values."""
+    paragraphs = body.findall(w_tag("p"))
+    nums = unique_index(numbering.findall(w_tag("num")), w_tag("numId"))
+    abstracts = unique_index(numbering.findall(w_tag("abstractNum")), w_tag("abstractNumId"))
+    if nums is None or abstracts is None:
+        return False
+    used = set(original_ids)
+    cursor = 0
+    for group in groups:
+        expected = [(layout_text(p), str(int(i != 0))) for record in group.records for i, p in enumerate(record)]
+        matches = []
+        for start in range(cursor, len(paragraphs) - len(expected) + 1):
+            window = paragraphs[start:start + len(expected)]
+            actual = [(layout_text(p), (xp(p, "./w:pPr/w:numPr/w:ilvl/@w:val") or ["0"])[0]) for p in window]
+            if actual == expected:
+                matches.append((start, window))
+        if len(matches) != 1:
+            return False
+        start, window = matches[0]
+        ids = [xp(p, "./w:pPr/w:numPr/w:numId/@w:val") for p in window]
+        if not ids or len(ids[0]) != 1 or any(i != ids[0] for i in ids):
+            return False
+        num_id = ids[0][0]
+        if num_id in used or num_id not in nums:
+            return False
+        refs = xp(nums[num_id], "./w:abstractNumId/@w:val")
+        if len(refs) != 1 or refs[0] not in abstracts:
+            return False
+        abstract = abstracts[refs[0]]
+        if (xp(abstract, "./w:lvl[@w:ilvl='0']/w:numFmt/@w:val") != ["decimal"]
+                or xp(abstract, "./w:lvl[@w:ilvl='1']/w:numFmt/@w:val") != ["bullet"]):
+            return False
+        used.add(num_id)
+        cursor = start + len(window)
+    return True
+
+
+def pageref_targets_valid(body):
+    """Validate complex and simple PAGEREF destinations, including split codes."""
+    names = set(xp(body, ".//w:bookmarkStart/@w:name"))
+    stack, codes = [], list(xp(body, ".//w:fldSimple/@w:instr"))
+    for node in xp(body, ".//w:fldChar | .//w:instrText"):
+        if node.tag == w_tag("instrText"):
+            if stack:
+                stack[-1].append(node.text or "")
+        else:
+            kind = node.get(w_tag("fldCharType"))
+            if kind == "begin":
+                stack.append([])
+            elif kind == "end" and stack:
+                codes.append("".join(stack.pop()))
+    for code in codes:
+        if re.match(r"^\s*PAGEREF\b", code, re.I):
+            match = re.match(r'^\s*PAGEREF\s+(?:"([^"]+)"|(\S+))', code, re.I)
+            if match is None or (match.group(1) or match.group(2)) not in names:
+                return False
+    return True
 
 
 def valid_relationships(package, body):
@@ -624,6 +694,8 @@ def validate(
     sap_cover=False,
     sap_toc=False,
     sap_overview=False,
+    sap_records=False,
+    sap_story=False,
 ):
     checks = []
 
@@ -728,6 +800,13 @@ def validate(
                     "Required for this validator profile.",
                 )
 
+        # Expected source projections are derived only from verified original
+        # structure. No converted content is used to authorize changes.
+        repaired_entries = repair_pp_cache(old) if sap_toc else 0
+        record_groups = [g for table in old.findall(w_tag("tbl")) if (g := nested_group(table)) is not None] if sap_records else []
+        for group in record_groups:
+            add_record_labels(group)
+
         cover = (
             cover_wrappers(old)
             if sap_cover
@@ -740,6 +819,7 @@ def validate(
             == text_sequence(new, ()),
             {
                 "authorized_cover_wrappers": len(cover),
+                **({"rebuilt_toc_cache_entries": repaired_entries} if repaired_entries else {}),
             },
         )
 
@@ -801,7 +881,7 @@ def validate(
 
         check(
             "Bookmark references",
-            valid_bookmarks(new),
+            valid_bookmarks(new) and pageref_targets_valid(new),
         )
 
         check(
@@ -876,6 +956,23 @@ def validate(
             ),
             len(xp(new, ".//w:pPr/w:numPr")),
         )
+
+        if NUMBERING_PART in old_parts and NUMBERING_PART in new_parts:
+            original_ids = {n.get(w_tag("numId")) for n in before.xml(NUMBERING_PART).findall(w_tag("num"))} | {"0"}
+            # Existing native list membership cannot silently change.
+            old_lists = native_list_signatures(old, original_ids)
+            if old_lists:
+                check("Existing native list membership", old_lists == native_list_signatures(new, original_ids), len(old_lists))
+            if record_groups:
+                check("SAP nested record lists", record_lists_valid(new, record_groups, after.xml(NUMBERING_PART), original_ids), len(record_groups))
+
+        if sap_story:
+            titles = xp(new, "./w:p[w:pPr/w:pStyle[@w:val='Heading1']]")
+            story_sections = xp(new, "./w:p[w:pPr/w:pStyle[@w:val='Heading2']]")
+            check("Global Bike Story heading hierarchy", len(titles) == 1 and titles[0] is new[0]
+                  and tuple(layout_text(p) for p in story_sections) == STORY_HEADINGS
+                  and not new_tocs and STYLES in new_parts
+                  and all(xp(after.xml(STYLES), f"./w:style[@w:styleId='Heading{i}']/w:pPr/w:outlineLvl/@w:val") == [str(i - 1)] for i in (1, 2)))
 
         if STYLES in new_parts:
             styles = unique_index(
@@ -979,6 +1076,9 @@ def main(argv=None, *, prog=None):
         help="Authorize verified mixed SAP Overview picture positioning changes",
     )
 
+    parser.add_argument("--sap-records", action="store_true", help="Authorize verified nested SAP record-list transformations")
+    parser.add_argument("--sap-story", action="store_true", help="Verify the Global Bike Story heading hierarchy")
+
     if prog is not None:
         parser.prog = prog
 
@@ -991,6 +1091,8 @@ def main(argv=None, *, prog=None):
             sap_cover=args.sap_cover,
             sap_toc=args.sap_toc,
             sap_overview=args.sap_overview,
+            sap_records=args.sap_records,
+            sap_story=args.sap_story,
         )
 
         if args.report:

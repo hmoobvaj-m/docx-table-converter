@@ -140,6 +140,7 @@ def test_validate_submission(window):
     assert set(page.validation_options) == {
         "sap_cover",
         "sap_toc",
+        "sap_overview",
     }
 
     assert all(
@@ -172,6 +173,7 @@ def test_validate_submission(window):
                 "converted": "converted.docx",
                 "sap_cover": True,
                 "sap_toc": True,
+                "sap_overview": True,
             },
             False,
             False,

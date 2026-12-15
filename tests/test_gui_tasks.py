@@ -149,3 +149,44 @@ def test_backend_error(values, monkeypatch):
         match="Unsupported layout",
     ):
         tasks.execute("single", values)
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [(None, False), (True, True), (False, False), ("true", False), (1, False)],
+    ids=["missing", "enabled", "disabled", "string", "integer"],
+)
+def test_overview_validation_authorization(tmp_path, monkeypatch, value, expected):
+    source = tmp_path / "source.docx"
+    converted = tmp_path / "converted.docx"
+    source.write_bytes(b"source fixture")
+    converted.write_bytes(b"converted fixture")
+    values = {
+        "source": str(source),
+        "converted": str(converted),
+        "sap_cover": True,
+        "sap_toc": False,
+    }
+    if value is not None:
+        values["sap_overview"] = value
+
+    calls = []
+
+    def validate(src, dst, **options):
+        assert (src, dst) == (source, converted)
+        assert options == {
+            "sap_cover": True,
+            "sap_toc": False,
+            "sap_overview": expected,
+        }
+        assert options["sap_overview"] is expected
+        calls.append(options)
+        return {"status": "REVIEW", "counts": {"PASS": 1, "FAIL": 0, "REVIEW": 1}}
+
+    monkeypatch.setattr(tasks, "validate", validate)
+    message, result = tasks.execute("validate", values)
+    assert len(calls) == 1
+    assert "REVIEW" in message
+    assert result["status"] == "REVIEW"
+    assert source.read_bytes() == b"source fixture"
+    assert converted.read_bytes() == b"converted fixture"
