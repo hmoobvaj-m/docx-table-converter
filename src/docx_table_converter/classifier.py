@@ -6,6 +6,7 @@ from .constants import NS, w_tag
 from .sap_layout import classify_sap_layout
 from .toc_layout import toc_wrapper_nodes
 from .mixed_overview import mixed_overview_plan
+from .remaining_layouts import classify_extended
 
 METADATA_LABELS = frozenset(
     {
@@ -82,6 +83,15 @@ def classify_table(table) -> dict:
             "sap_mixed_overview_toc_linear",
             "Verified mixed Process Overview and native TOC layout.",
         )
+
+    extended = classify_extended(table)
+    if extended is not None:
+        strategies = {
+            "SAP_INSTRUCTIONAL_LAYOUT": "sap_instructional_linear",
+            "SAP_SECTION_LAYOUT": "sap_section_linear",
+            "SAP_EMPTY_HEADING_LAYOUT": "sap_empty_heading_linear",
+        }
+        return result(extended, strategies[extended], "Verified additional SAP layout variant.")
 
     sap_candidate = classify_sap_layout(table)
 

@@ -11,6 +11,11 @@ from zipfile import BadZipFile, ZipFile
 from lxml import etree
 
 from .classifier import classify_table
+from .remaining_layouts import (
+    plan_extended, nested_group, permitted_native_numbering, add_record_labels,
+    heading as layout_heading, frame_allowed, INLINE_FRAME, xp as layout_xp,
+)
+from .navigation import repair_pp_cache, normalize_verified_headings
 from .toc_layout import plan_toc_wrapper
 from .mixed_overview import mixed_overview_plan, plan_mixed_overview
 from .sap_section import (
@@ -70,6 +75,9 @@ def paragraph_payload(root, excluded=()):
 
 def plan_table(table):
     kind = classify_table(table)["kind"]
+    extended = plan_extended(table)
+    if extended is not None:
+        return extended
 
     if kind == "SAP_MIXED_OVERVIEW_TOC_LAYOUT":
         return plan_mixed_overview(table)
@@ -106,11 +114,25 @@ def plan_table(table):
         "object",
     )
 
-    if any(table.find(f".//{w_tag(tag)}") is not None for tag in forbidden):
+    # Existing list references are preserved only in verified instructional
+    # main-column paragraphs. Inline heading frames are narrowly recognized.
+    for tag in forbidden:
+        found = list(table.iter(w_tag(tag)))
+        if not found:
+            continue
+        if tag == "numPr" and kind == "SAP_INSTRUCTIONAL_LAYOUT":
+            continue
+        if tag == "framePr" and kind in {"SAP_INSTRUCTIONAL_LAYOUT", "SAP_SECTION_LAYOUT"}:
+            h = layout_heading(table)
+            if h is not None and all(f.getparent() is h.find(w_tag("pPr")) and frame_allowed(f, INLINE_FRAME) for f in found):
+                continue
         raise ValueError("Existing numbering or unsupported revision/content markup.")
 
     if kind == "SAP_INSTRUCTIONAL_LAYOUT":
-        return plan_instructional(table)
+        plan = plan_instructional(table)
+        if not permitted_native_numbering(table, plan):
+            raise ValueError("Existing numbering requires preserved main-column paragraphs.")
+        return plan
 
     if kind == "SAP_SECTION_LAYOUT":
         return plan_section(table)
@@ -274,7 +296,16 @@ def convert(
         if any(i < 1 or i > len(tables) for i in selected):
             raise ValueError("Invalid top-level table number.")
 
+        # Rebuild a known stale generated cache only during full TOC-enabled
+        # conversion. The original package remains read-only.
+        repaired_entries = repair_pp_cache(body) if update_toc and set(selected) == set(range(1, len(tables) + 1)) else 0
         plans = [(tables[i - 1], plan_table(tables[i - 1])) for i in sorted(selected)]
+        record_groups = [group for table, _ in plans if (group := nested_group(table)) is not None]
+        verified_headings = [h for table, _ in plans if (h := layout_heading(table)) is not None
+                             and classify_table(table)["kind"] in {
+                                 "SAP_SECTION_LAYOUT", "SAP_MIXED_OVERVIEW_TOC_LAYOUT", "SAP_INSTRUCTIONAL_LAYOUT"}]
+        inline_frames = [f for h in verified_headings for f in layout_xp(h, "./w:pPr/w:framePr")
+                         if frame_allowed(f, INLINE_FRAME)]
 
         cover_pictures = [
             picture
@@ -387,7 +418,23 @@ def convert(
             apply_cover_picture(picture)
 
         layout_report = {}
-
+        if repaired_entries:
+            layout_report["toc_cache_entries_rebuilt"] = repaired_entries
+        # Source paragraph payload was checked before adding record labels.
+        # Import independent decimal/bullet lists for each nested data table.
+        for group in record_groups:
+            add_record_labels(group)
+            record_num = import_list(numbering, levels)
+            for record in group.records:
+                for index, paragraph in enumerate(record):
+                    apply_list(paragraph, record_num, 0 if index == 0 else 1, levels)
+                    align_margin(paragraph)
+        if record_groups:
+            layout_report["nested_data_tables_converted"] = len(record_groups)
+            layout_report["data_records_created"] = sum(len(group.records) for group in record_groups)
+        # Frame properties are placement-only; all run content stays intact.
+        for frame in inline_frames:
+            frame.getparent().remove(frame)
         for plan in mixed_overviews:
             if plan.anchor is not None:
                 plan.anchor.getparent().replace(plan.anchor, plan.inline)
@@ -488,6 +535,7 @@ def convert(
                     section_reference_styles,
                 )
             )
+            layout_report["semantic_headings_normalized"] = normalize_verified_headings(body, verified_headings)
 
         if update_toc:
             layout_report.update(

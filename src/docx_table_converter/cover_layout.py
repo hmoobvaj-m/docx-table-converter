@@ -497,7 +497,7 @@ def overview_heading(paragraph):
         and style(paragraph) == "Heading1"
         and " ".join(
             raw_text(paragraph).split()
-        ).casefold() == "process overview"
+        ).casefold() in {"process overview", "company history"}
     )
 
 
@@ -590,11 +590,10 @@ def normalize_cover(root):
     ]
 
     require(
-        headings == [
-            "motivation",
-            "prerequisites",
-            "notes",
-        ],
+        headings == ["motivation", "prerequisites", "notes"]
+        or (headings == ["motivation", "notes"]
+            and any(style(p) == "Text2Cover" and raw_text(p).strip() == "Company Background"
+                    for p in cover[start:])),
         "unexpected introductory sections",
     )
 
