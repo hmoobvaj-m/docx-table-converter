@@ -196,6 +196,11 @@ class ConversionPage(QWidget):
                 "Verify configured SAP heading hierarchy and TOC",
             )
 
+            self.add_validation_option(
+                "sap_overview",
+                "Allow recognized SAP Overview picture normalization",
+            )
+
             note = QLabel(
                 "Enable SAP-specific options only when the document "
                 "was converted using those transformations."

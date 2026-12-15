@@ -85,6 +85,10 @@ def configure_operation_accessibility(page):
                 "Verify the configured SAP heading "
                 "hierarchy and table of contents."
             ),
+            "sap_overview": (
+                "Allow verified floating-to-inline picture changes "
+                "in SAP Process Overview sections when comparing documents."
+            ),
         }
 
         for name, checkbox in page.validation_options.items():

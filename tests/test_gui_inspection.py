@@ -53,6 +53,7 @@ def test_validate_options(documents, monkeypatch, options):
         assert flags == {
             "sap_cover": bool(options),
             "sap_toc": bool(options),
+            "sap_overview": False,
         }
 
         return {

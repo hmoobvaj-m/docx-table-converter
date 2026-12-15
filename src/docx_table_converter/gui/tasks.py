@@ -55,6 +55,7 @@ def execute(
             paths["converted"],
             sap_cover=values.get("sap_cover", False) is True,
             sap_toc=values.get("sap_toc", False) is True,
+            sap_overview=values.get("sap_overview", False) is True,
         )
 
         counts = result["counts"]

@@ -344,3 +344,44 @@ def test_native_accessible_interface(window):
         interface.role()
         == QAccessible.Role.EditableText
     )
+
+
+def test_overview_validation_keyboard_navigation(window, application):
+    page = page_for(window, "validate")
+    window.tabs.setCurrentWidget(page)
+    application.processEvents()
+    toc = page.validation_options["sap_toc"]
+    overview = page.validation_options["sap_overview"]
+    assert not overview.isChecked()
+    assert "Overview" in overview.accessibleName()
+    assert "floating-to-inline" in overview.accessibleDescription()
+    toc.setFocus()
+    application.processEvents()
+    assert toc.hasFocus()
+    QTest.keyClick(toc, Qt.Key.Key_Tab)
+    assert overview.hasFocus()
+    QTest.keyClick(overview, Qt.Key.Key_Space)
+    assert overview.isChecked()
+    QTest.keyClick(overview, Qt.Key.Key_Space)
+    assert not overview.isChecked()
+
+
+def test_overview_authorization_worker_forwarding(application, monkeypatch):
+    calls = []
+    completed = []
+    failed = []
+
+    def execute(mode, values, **options):
+        calls.append((mode, values, options))
+        return "Validation complete", {"status": "REVIEW"}
+
+    monkeypatch.setattr(app, "execute", execute)
+    worker = app.Worker(
+        "validate", {"sap_overview": True}, dry_run=False, recursive=False,
+    )
+    worker.completed.connect(lambda message, result: completed.append((message, result)))
+    worker.failed.connect(failed.append)
+    worker.run()
+    assert calls == [("validate", {"sap_overview": True}, {"dry_run": False, "recursive": False})]
+    assert completed == [("Validation complete", {"status": "REVIEW"})]
+    assert not failed
