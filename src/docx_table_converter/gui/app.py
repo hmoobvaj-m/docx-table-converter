@@ -141,7 +141,7 @@ class ConversionPage(QWidget):
                 str(REFERENCE),
             )
 
-            self.add_path("output", "&Output document", "save")
+            self.add_path("output", "&Output document (original filename)", "single-output")
 
         elif mode == "batch":
             self.add_path(
@@ -199,6 +199,16 @@ class ConversionPage(QWidget):
             self.add_validation_option(
                 "sap_overview",
                 "Allow recognized SAP Overview picture normalization",
+            )
+
+            self.add_validation_option(
+                "sap_records", "Allow verified SAP nested record-list conversion",
+            )
+            self.add_validation_option(
+                "sap_story", "Verify Global Bike Story heading hierarchy",
+            )
+            self.add_validation_option(
+                "sap_presentation", "Allow verified SAP presentation normalization",
             )
 
             note = QLabel(
@@ -278,7 +288,18 @@ class ConversionPage(QWidget):
     def choose(self, edit, kind):
         start = str(Path(edit.text() or ".").expanduser().absolute())
 
-        if kind == "directory":
+        if kind == "single-output":
+            source = Path(self.fields["source"].text().strip()).expanduser()
+            if source.suffix.lower() != ".docx":
+                self.fields["source"].setFocus()
+                return
+            initial = str(Path(edit.text()).expanduser().absolute().parent) if edit.text() else str(Path("output").absolute())
+            directory = QFileDialog.getExistingDirectory(
+                self, "Select output directory (original filename preserved)", initial
+            )
+            selected = str(Path(directory) / source.name) if directory else ""
+
+        elif kind == "directory":
             selected = QFileDialog.getExistingDirectory(
                 self,
                 "Select directory",

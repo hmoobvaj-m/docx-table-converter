@@ -36,12 +36,14 @@ class ConversionPlan:
             "normalize_list_formatting": True,
             "normalize_multiline": True,
             "normalize_section_layout": True,
+            "normalize_presentation_layout": True,
             "update_toc": not self.story,
         }
 
     def validation_options(self):
         return {
             "sap_cover": True,
+            "sap_presentation": True,
             "sap_toc": not self.story,
             **({"sap_story": True} if self.story else {}),
             **({"sap_records": True} if self.records else {}),

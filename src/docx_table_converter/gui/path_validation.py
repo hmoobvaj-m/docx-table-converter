@@ -112,7 +112,7 @@ def check_path(value, kind):
                 return (
                     Feedback(
                         "warning",
-                        "Output already exists. " "Choose a new filename to convert.",
+                        "Output already exists. " "Choose a different output directory.",
                     ),
                     resolved,
                 )
@@ -195,6 +195,13 @@ def inspect_paths(mode, values):
 
         if path is not None:
             resolved[name] = path
+
+    if mode == "single" and "source" in resolved and "output" in resolved:
+        # Compare user-visible names, not resolved symlink target names.
+        source_name = Path(values["source"].strip()).name
+        output_name = Path(values["output"].strip()).name
+        if output_name != source_name:
+            feedback["output"] = Feedback("error", "Output filename must exactly match the source. Browse to a different output directory.")
 
     if mode == "batch":
         conflicts = {}

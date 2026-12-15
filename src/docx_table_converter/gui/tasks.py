@@ -56,6 +56,9 @@ def execute(
             sap_cover=values.get("sap_cover", False) is True,
             sap_toc=values.get("sap_toc", False) is True,
             sap_overview=values.get("sap_overview", False) is True,
+            sap_records=values.get("sap_records", False) is True,
+            sap_story=values.get("sap_story", False) is True,
+            sap_presentation=values.get("sap_presentation", False) is True,
         )
 
         counts = result["counts"]
@@ -71,6 +74,8 @@ def execute(
         raise ValueError("Reference document does not exist.")
 
     if mode == "single":
+        if paths["output"].name != paths["source"].name:
+            raise ValueError("Output filename must exactly match the original document. Choose a different output directory.")
         if dry_run:
             plan = plan_profile(paths["source"], PROFILE_NAME)
 

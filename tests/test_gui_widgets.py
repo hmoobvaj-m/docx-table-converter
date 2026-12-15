@@ -141,6 +141,9 @@ def test_validate_submission(window):
         "sap_cover",
         "sap_toc",
         "sap_overview",
+        "sap_records",
+        "sap_story",
+        "sap_presentation",
     }
 
     assert all(
@@ -174,8 +177,23 @@ def test_validate_submission(window):
                 "sap_cover": True,
                 "sap_toc": True,
                 "sap_overview": True,
+                "sap_records": True,
+                "sap_story": True,
+                "sap_presentation": True,
             },
             False,
             False,
         ),
     ]
+
+
+def test_single_browse_preserves_original_filename(window, monkeypatch, tmp_path):
+    page = window.tabs.widget(0)
+    source = tmp_path / "My Source.DOCX"
+    output = tmp_path / "converted"
+    source.touch()
+    output.mkdir()
+    page.fields["source"].setText(str(source))
+    monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *args: str(output))
+    page.choose(page.fields["output"], "single-output")
+    assert page.fields["output"].text() == str(output / source.name)
