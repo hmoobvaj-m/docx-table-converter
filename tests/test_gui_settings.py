@@ -237,6 +237,8 @@ def test_excluded_fields(
     assert not saved.contains(
         "workspace/validate/sap_overview"
     )
+    for option in ("sap_records", "sap_story", "sap_presentation"):
+        assert not saved.contains(f"workspace/validate/{option}")
 
     second = app.MainWindow(settings=saved)
 

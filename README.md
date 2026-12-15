@@ -73,7 +73,7 @@ src/docx_table_converter/
 - [x] Table conversion engine
 - [x] Content preservation validator
 - [x] Batch processing
-- [x] Graphical user interface
+- [ ] Graphical user interface
 
 The modular application currently supports read-only document analysis. Table conversion is available separately through the experimental prototype.
 

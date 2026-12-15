@@ -54,6 +54,9 @@ def test_validate_options(documents, monkeypatch, options):
             "sap_cover": bool(options),
             "sap_toc": bool(options),
             "sap_overview": False,
+            "sap_records": False,
+            "sap_story": False,
+            "sap_presentation": False,
         }
 
         return {

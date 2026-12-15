@@ -13,12 +13,13 @@ def paths(tmp_path):
 
     root = tmp_path / "input"
     root.mkdir()
+    (tmp_path / "converted").mkdir()
 
     return {
         "source": str(source),
         "reference": str(reference),
         "converted": str(source),
-        "output": str(tmp_path / "out.docx"),
+        "output": str(tmp_path / "converted" / "source.docx"),
         "input_dir": str(root),
         "output_dir": str(tmp_path / "out"),
         "report_dir": str(tmp_path / "reports"),
@@ -69,7 +70,7 @@ def test_output_exists(paths):
 
 
 def test_missing_parent(paths):
-    paths["output"] = paths["output_dir"] + "/out.docx"
+    paths["output"] = paths["output_dir"] + "/source.docx"
 
     item = inspect_paths("single", paths)["output"]
 

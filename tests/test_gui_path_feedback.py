@@ -75,7 +75,8 @@ def test_single_output_collision(window, tmp_path):
 
     source = tmp_path / "source.docx"
     reference = tmp_path / "reference.docx"
-    output = tmp_path / "existing.docx"
+    output = tmp_path / "converted" / "source.docx"
+    output.parent.mkdir()
 
     for path in (source, reference, output):
         path.touch()
@@ -101,7 +102,8 @@ def test_single_output_collision(window, tmp_path):
     assert requests[0][0] == "single"
     assert requests[0][2] is True
 
-    page.fields["output"].setText(str(tmp_path / "new.docx"))
+    (tmp_path / "new").mkdir()
+    page.fields["output"].setText(str(tmp_path / "new" / "source.docx"))
 
     assert feedback.run_button.isEnabled()
 

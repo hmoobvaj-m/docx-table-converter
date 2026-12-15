@@ -91,6 +91,12 @@ def configure_operation_accessibility(page):
             ),
         }
 
+        descriptions.update({
+            "sap_records": "Allow source-verified record labels and numbered lists for nested SAP data tables.",
+            "sap_story": "Verify the seven Global Bike Story narrative headings without requiring a TOC.",
+            "sap_presentation": "Allow verified SAP cover logo relocation, decimal numbering and TOC typography, and native TOC heading pagination. Enable cover and TOC options as applicable.",
+        })
+
         for name, checkbox in page.validation_options.items():
             checkbox.setAccessibleName(
                 checkbox.text().replace("&", "")

@@ -45,6 +45,8 @@ from .formatting import (
     normalize_generated_lists,
 )
 from .pagination import normalize_pagination
+from .presentation import normalize_presentation
+from . import final_presentation as final
 from .sap_cover import DROP_PARAGRAPH, plan_cover
 
 RELS_PART = "word/_rels/document.xml.rels"
@@ -265,6 +267,7 @@ def convert(
     normalize_multiline=False,
     normalize_section_layout=False,
     update_toc=False,
+    normalize_presentation_layout=False,
 ):
     source, reference, output = map(Path, (source, reference, output))
 
@@ -542,6 +545,54 @@ def convert(
                 configure_toc(root)
             )
 
+        if normalize_presentation_layout:
+            # Run only after the verified semantic headings and native lists exist.
+            generated_ids = {
+                node.get(w_tag("numId")) for node in numbering.findall(w_tag("num"))
+            } - {
+                node.get(w_tag("numId")) for node in existing_nodes if node.tag == w_tag("num")
+            }
+            with DocxPackage(reference) as reference_package:
+                layout_report.update(normalize_presentation(
+                    root, package.xml(STYLES_PART), reference_package.xml(STYLES_PART),
+                    verified_headings, generated_ids,
+                    cover_logos=[picture.paragraph for picture in cover_pictures],
+                ))
+
+        final_changes = {}
+        if normalize_presentation_layout:
+            # Authorization originates in the unchanged source package. Compare
+            # the candidate's plan to that projection before publishing anything.
+            source_root = package.xml(DOCUMENT_PART)
+            source_parts = final.package_parts(package)
+            source_logo_count, expected_footer = final.relocate_logo(
+                source_root, source_parts, source=True,
+            )
+            logo_count, final_changes = final.relocate_logo(root, source_parts)
+            if (logo_count != source_logo_count or set(final_changes) != set(expected_footer)
+                    or any(not final.same_xml(data, expected_footer[name])
+                           for name, data in final_changes.items())):
+                raise ValueError("Final logo relocation differs from verified source projection.")
+            # Original definitions are selected from original usage; generated
+            # decimal markers also need explicit fonts in their numbering levels.
+            styles = (etree.fromstring(formatted_styles) if formatted_styles is not None
+                      else package.xml(STYLES_PART))
+            with DocxPackage(reference) as ref:
+                font, size = final.reference_profile(ref.xml(STYLES_PART))
+            if (font, size) != ("Arial", "24"):
+                raise ValueError("Final SAP presentation requires the approved Arial 12 pt reference.")
+            toc_count = final.toc_styles(source_root, styles, font, size) if update_toc else 0
+            decimal_count = final.decimal_fonts(source_root, numbering, font)
+            decimal_count += final.decimal_fonts(root, numbering, font, allowed_ids=generated_ids)
+            if toc_count:
+                formatted_styles = dump(styles)
+                untouched.pop(STYLES_PART, None)
+            for name in final_changes:
+                untouched.pop(name, None)
+            layout_report.update(presentation_footer_logos_relocated=logo_count,
+                                 presentation_toc_styles_normalized=toc_count,
+                                 presentation_decimal_levels_normalized=decimal_count)
+
         expected_payload = paragraph_payload(root)
 
         changes = {
@@ -551,6 +602,7 @@ def convert(
 
         if formatted_styles is not None:
             changes[STYLES_PART] = formatted_styles
+        changes.update(final_changes)
 
         output.parent.mkdir(
             parents=True,
@@ -577,8 +629,11 @@ def convert(
                         data,
                     )
 
+                for name in sorted(set(final_changes) - set(package.parts)):
+                    archive.writestr(name, final_changes[name])
+
             with DocxPackage(temporary) as candidate:
-                if set(candidate.parts) != set(package.parts):
+                if set(candidate.parts) != set(package.parts) | set(final_changes):
                     raise ValueError("Package part inventory changed.")
 
                 if any(

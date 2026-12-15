@@ -100,6 +100,7 @@ def test_plan(case, steps):
     assert plan.validation_options() == {
         "sap_cover": True,
         "sap_toc": True,
+        "sap_presentation": True,
     }
 
 
@@ -228,6 +229,7 @@ def test_publication(
         assert options == {
             "sap_cover": True,
             "sap_toc": True,
+            "sap_presentation": True,
         }
 
         assert not output.exists()

@@ -19,6 +19,8 @@ from .cover_layout import cover_shape_pair, spacer
 from .mixed_overview import mixed_overview_plan
 from .remaining_layouts import nested_group, add_record_labels, text as layout_text, STORY_HEADINGS
 from .navigation import repair_pp_cache
+from .presentation import projected_cover_logo, project_toc_heading
+from . import final_presentation as final
 
 
 STYLES = "word/styles.xml"
@@ -696,6 +698,7 @@ def validate(
     sap_overview=False,
     sap_records=False,
     sap_story=False,
+    sap_presentation=False,
 ):
     checks = []
 
@@ -717,9 +720,8 @@ def validate(
         DocxPackage(source) as before,
         DocxPackage(converted) as after,
     ):
-        old = before.xml(DOCUMENT_PART).find(
-            w_tag("body")
-        )
+        old_root = before.xml(DOCUMENT_PART)
+        old = old_root.find(w_tag("body"))
 
         new = after.xml(DOCUMENT_PART).find(
             w_tag("body")
@@ -737,9 +739,18 @@ def validate(
         old_parts = set(before.parts)
         new_parts = set(after.parts)
 
+        # Derive the exact authorized footer modifications from original source
+        # structure, relationships, and image bytes, never the candidate.
+        logo_count, expected_footer = (final.relocate_logo(old_root, final.package_parts(before), source=True)
+                                       if sap_presentation and sap_cover else (0, {}))
+        footer_ok = all(name in new_parts and final.same_xml(data, after.archive.read(name))
+                        for name, data in expected_footer.items())
+        if expected_footer:
+            check("Verified first-page footer relocation", footer_ok, sorted(expected_footer))
+
         check(
             "Package part inventory",
-            old_parts == new_parts,
+            old_parts | set(expected_footer) == new_parts,
             {
                 "added": sorted(new_parts - old_parts),
                 "removed": sorted(old_parts - new_parts),
@@ -756,6 +767,7 @@ def validate(
             p
             for p in (old_parts & new_parts) - mutable
             if before.digest(p) != after.digest(p)
+            and not (p in expected_footer and footer_ok)
         )
 
         check(
@@ -784,14 +796,29 @@ def validate(
             ),
         ):
             if part in old_parts and part in new_parts:
-                check(
-                    f"Existing {part} definitions",
-                    additions_only(
-                        before.xml(part),
-                        after.xml(part),
-                        tags,
-                    ),
-                )
+                expected = before.xml(part)
+                if sap_presentation:
+                    if part == STYLES and sap_toc:
+                        final.toc_styles(old_root, expected, "Arial", "24")
+                    elif part == NUMBERING_PART:
+                        final.decimal_fonts(old_root, expected, "Arial")
+                candidate = after.xml(part)
+                preserved = additions_only(expected, candidate, tags)
+                if sap_presentation:
+                    # Reject replacement by duplicate IDs disguised as additions.
+                    id_attrs = ({w_tag("style"): w_tag("styleId")} if part == STYLES else
+                                {w_tag("abstractNum"): w_tag("abstractNumId"), w_tag("num"): w_tag("numId")})
+                    preserved = preserved and all(unique_index(candidate.findall(tag), attr) is not None
+                                                  for tag, attr in id_attrs.items())
+                    if part == NUMBERING_PART:
+                        existing_ids = {n.get(w_tag("numId")) for n in expected.findall(w_tag("num"))}
+                        added_ids = {n.get(w_tag("numId")) for n in candidate.findall(w_tag("num"))} - existing_ids
+                        # Validate new decimal marker fonts without treating the
+                        # candidate as authority for changes to existing definitions.
+                        projected = deepcopy(candidate)
+                        check("Generated decimal marker typography",
+                              final.decimal_fonts(new.getparent(), projected, "Arial", allowed_ids=added_ids) == 0)
+                check(f"Existing {part} definitions", preserved)
 
             else:
                 check(
@@ -835,6 +862,13 @@ def validate(
             else {}
         )
         replacements.update(overview_replacements)
+        # Reorder only the verified decorative cover picture in the expected
+        # source projection. Unrelated drawings/text retain exact order.
+        moved_logo = projected_cover_logo(old) if sap_presentation and sap_cover and not logo_count else 0
+        if sap_presentation:
+            check("SAP presentation authorization", not moved_logo or bool(replacements),
+                  {"authorized_cover_logo_relocations": moved_logo})
+
 
         expressions = (
             (
@@ -889,6 +923,8 @@ def validate(
             valid_relationships(after, new),
         )
 
+        if sap_presentation and sap_toc:
+            project_toc_heading(old)
         old_tocs = toc_field(old)
         new_tocs = toc_field(new)
 
@@ -1078,6 +1114,7 @@ def main(argv=None, *, prog=None):
 
     parser.add_argument("--sap-records", action="store_true", help="Authorize verified nested SAP record-list transformations")
     parser.add_argument("--sap-story", action="store_true", help="Verify the Global Bike Story heading hierarchy")
+    parser.add_argument("--sap-presentation", action="store_true", help="Authorize verified SAP presentation formatting and first-page cover logo relocation")
 
     if prog is not None:
         parser.prog = prog
@@ -1093,6 +1130,7 @@ def main(argv=None, *, prog=None):
             sap_overview=args.sap_overview,
             sap_records=args.sap_records,
             sap_story=args.sap_story,
+            sap_presentation=args.sap_presentation,
         )
 
         if args.report:

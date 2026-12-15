@@ -89,6 +89,7 @@ def test_profile_layouts(make_case, layout):
     assert plan.mixed_overview == layout.startswith('mixed')
     assert plan.validation_options() == {
         'sap_cover': True, 'sap_toc': True,
+        'sap_presentation': True,
         **({'sap_overview': True} if layout.startswith('mixed') else {}),
     }
     assert source.read_bytes() == original

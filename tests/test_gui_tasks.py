@@ -14,7 +14,7 @@ def values(tmp_path):
     return {
         "source": str(tmp_path / "source.docx"),
         "reference": str(ref),
-        "output": str(tmp_path / "output.docx"),
+        "output": str(tmp_path / "output" / "source.docx"),
         "input_dir": str(tmp_path / "input"),
         "output_dir": str(tmp_path / "output"),
         "report_dir": str(tmp_path / "reports"),
@@ -178,6 +178,9 @@ def test_overview_validation_authorization(tmp_path, monkeypatch, value, expecte
             "sap_cover": True,
             "sap_toc": False,
             "sap_overview": expected,
+            "sap_records": False,
+            "sap_story": False,
+            "sap_presentation": False,
         }
         assert options["sap_overview"] is expected
         calls.append(options)
