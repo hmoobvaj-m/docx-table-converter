@@ -4,12 +4,13 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
     QHeaderView,
     QHBoxLayout,
+    QLabel,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -50,7 +51,11 @@ class ResultsView(QWidget):
         self.raw.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.raw.setAccessibleName("Complete JSON results")
 
-        self.tabs.addTab(self.raw, "Raw JSON")
+        self.hint = QLabel()
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setWordWrap(True)
+        self.hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.hint.setMargin(8)
 
         actions = QHBoxLayout()
 
@@ -70,23 +75,46 @@ class ResultsView(QWidget):
         layout.addLayout(actions)
         layout.addWidget(self.tabs, 1)
 
-        self.copy_button.setEnabled(False)
-        self.export_button.setEnabled(False)
+        self.clear()
 
-    def clear(self):
+    def _reset(self):
         self.data = None
 
-        for index in reversed(range(self.tabs.count())):
-            widget = self.tabs.widget(index)
+        while self.tabs.count():
+            page = self.tabs.widget(0)
+            self.tabs.removeTab(0)
 
-            if widget is not self.raw:
-                self.tabs.removeTab(index)
-                widget.deleteLater()
+            if page is not self.raw and page is not self.hint:
+                page.deleteLater()
 
         self.raw.clear()
 
         self.copy_button.setEnabled(False)
         self.export_button.setEnabled(False)
+
+    def clear(self, *, busy=False):
+        self._reset()
+
+        self.hint.setText(
+            "Results will appear when processing finishes."
+            if busy
+            else "Run an operation or open a saved report to see results."
+        )
+
+        self.tabs.addTab(self.hint, "Summary")
+
+    def show_error(self, message):
+        self._reset()
+
+        self.raw.setAccessibleName("Operation error")
+
+        self.raw.setAccessibleDescription(
+            "Read-only error details. Press Tab to leave."
+        )
+
+        self.raw.setPlainText(message)
+
+        self.tabs.addTab(self.raw, "Error details")
 
     def make_table(self, name, headers, rows):
         table = QTableWidget(len(rows), len(headers))
@@ -143,7 +171,7 @@ class ResultsView(QWidget):
             default=str,
         )
 
-        self.clear()
+        self._reset()
         self.data = deepcopy(result)
 
         for index, (name, section) in enumerate(sections.items()):
@@ -153,7 +181,16 @@ class ResultsView(QWidget):
 
             self.tabs.insertTab(index, table, name)
 
+        self.raw.setAccessibleName("Raw JSON results")
+
+        self.raw.setAccessibleDescription(
+            "Read-only operation report. "
+            "Use arrow keys to navigate the text. "
+            "Press Tab to leave the report."
+        )
+
         self.raw.setPlainText(raw)
+        self.tabs.addTab(self.raw, "Raw JSON")
         self.tabs.setCurrentIndex(0)
 
         self.copy_button.setEnabled(True)

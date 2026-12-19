@@ -448,7 +448,7 @@ class MainWindow(QMainWindow):
         self.tabs.setEnabled(False)
         self.navigation.set_busy(True)
 
-        self.result_view.clear()
+        self.result_view.clear(busy=True)
         self.result_view.setEnabled(False)
         self.status.setText("Processing…")
 
@@ -572,8 +572,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def show_error(self, message):
         self.status.setText("Operation failed")
-        self.result_view.clear()
-        self.results.setPlainText(message)
+        self.result_view.show_error(message)
 
         self.status_accessibility.error(message)
 
