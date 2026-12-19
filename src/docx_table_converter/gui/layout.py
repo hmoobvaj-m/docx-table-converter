@@ -77,6 +77,25 @@ def configure_operation_form(layout, form, mode):
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
 
 
+def reset_panel_sizes(splitter):
+    """Size operation forms according to their preferred dimensions."""
+    operations = splitter.widget(0)
+    results = splitter.widget(1)
+    tabs = operations.widget()
+
+    height = max(
+        tabs.sizeHint().height(),
+        tabs.minimumSizeHint().height(),
+    )
+
+    splitter.setSizes(
+        [
+            height,
+            results.minimumHeight(),
+        ]
+    )
+
+
 def create_workspace(tabs):
     splitter = QSplitter(Qt.Orientation.Vertical)
 
@@ -117,7 +136,7 @@ def create_workspace(tabs):
     splitter.setStretchFactor(0, 0)
     splitter.setStretchFactor(1, 1)
 
-    splitter.setSizes([360, 540])
+    reset_panel_sizes(splitter)
 
     return splitter, layout
 

@@ -175,3 +175,51 @@ def test_result_table_presentation(window):
     assert table.accessibleDescription()
 
     assert table.editTriggers() == QTableWidget.EditTrigger.NoEditTriggers
+
+
+def test_operations_fit_when_space_is_available(window, application):
+    window.resize(900, 680)
+    window.show()
+
+    area = window.workspace.widget(0)
+
+    for width, height in [
+        (900, 680),
+        (800, 600),
+        (1920, 1080),
+    ]:
+        window.resize(width, height)
+
+        for index in range(window.tabs.count()):
+            window.tabs.setCurrentIndex(index)
+
+            application.processEvents()
+
+            assert all(
+                size > 0
+                for size in window.workspace.sizes()
+            )
+
+            if width == 1920:
+                assert area.verticalScrollBar().maximum() == 0
+
+
+def test_reset_fits_forms_after_manual_resize(window, application):
+    window.resize(1100, 900)
+    window.show()
+
+    application.processEvents()
+
+    workspace = window.workspace
+
+    workspace.setSizes([140, 650])
+
+    application.processEvents()
+
+    assert workspace.widget(0).verticalScrollBar().maximum() > 0
+
+    window.appearance.reset_panels.trigger()
+
+    application.processEvents()
+
+    assert workspace.widget(0).verticalScrollBar().maximum() == 0

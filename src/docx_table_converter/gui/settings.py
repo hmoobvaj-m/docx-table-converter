@@ -5,6 +5,9 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QSettings, Qt
 
 
+from .layout import reset_panel_sizes
+
+
 ORGANIZATION = "ADA"
 APPLICATION = "DocumentConverter"
 
@@ -75,7 +78,7 @@ def restore_preferences(window, settings):
     if isinstance(splitter_state, QByteArray):
         if not splitter_state.isEmpty():
             if not window.workspace.restoreState(splitter_state):
-                window.workspace.setSizes([360, 540])
+                reset_panel_sizes(window.workspace)
 
     window.workspace.setOrientation(
         Qt.Orientation.Vertical

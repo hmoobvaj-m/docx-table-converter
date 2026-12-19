@@ -380,7 +380,6 @@ class MainWindow(QMainWindow):
             self.status,
             emphasis=True,
         )
-        self.status.setWordWrap(True)
         self.status.setAccessibleName("Operation status")
 
         layout.addWidget(self.status)
@@ -395,7 +394,6 @@ class MainWindow(QMainWindow):
         self.batch_detail = QLabel()
 
         configure_status(self.batch_detail)
-        self.batch_detail.setWordWrap(True)
         self.batch_detail.setAccessibleName("Batch processing details")
         self.batch_detail.hide()
 

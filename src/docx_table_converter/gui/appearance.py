@@ -13,6 +13,9 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
+from .layout import reset_panel_sizes
+
+
 MODES = {
     "system": "System",
     "light": "Light",
@@ -285,7 +288,7 @@ class AppearanceController(QObject):
         self.reset_panels = self.menu.addAction("Reset Panel Sizes")
 
         self.reset_panels.triggered.connect(
-            lambda: window.workspace.setSizes([360, 540])
+            lambda: reset_panel_sizes(window.workspace)
         )
 
         self.select(
