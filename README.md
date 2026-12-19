@@ -29,6 +29,20 @@ An accessibility-focused Python application for converting Microsoft Word table 
 uv sync
 ```
 
+## Desktop Application
+
+Install the GUI dependencies:
+
+```bash
+uv sync --extra gui
+```
+
+Launch the application:
+
+```bash
+uv run docx-table-converter gui
+```
+
 ## Usage
 
 Analyze a Word document:
@@ -73,9 +87,9 @@ src/docx_table_converter/
 - [x] Table conversion engine
 - [x] Content preservation validator
 - [x] Batch processing
-- [ ] Graphical user interface
+- [x] Graphical user interface
 
-The modular application currently supports read-only document analysis. Table conversion is available separately through the experimental prototype.
+The application supports document analysis, table-to-list conversion, batch processing, independent content validation, and a PySide6 desktop interface. The SAP conversion profile currently includes additional reference-based formatting transformations.
 
 ## Document Privacy
 

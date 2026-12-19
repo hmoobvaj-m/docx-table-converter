@@ -13,10 +13,10 @@ os.environ.setdefault(
 
 from PySide6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QTableWidget,
 )
 
+from docx_table_converter.gui import results_view
 from docx_table_converter.gui.results_view import ResultsView
 
 
@@ -127,8 +127,8 @@ def test_open_report(
     path.write_text(json.dumps(report))
 
     monkeypatch.setattr(
-        QFileDialog,
-        "getOpenFileName",
+        results_view,
+        "choose_open_file",
         lambda *args, **kwargs: (
             str(path),
             "JSON reports (*.json)",
@@ -161,8 +161,8 @@ def test_copy_and_export(
     destination = tmp_path / "exported.json"
 
     monkeypatch.setattr(
-        QFileDialog,
-        "getSaveFileName",
+        results_view,
+        "choose_save_file",
         lambda *args, **kwargs: (
             str(destination),
             "JSON reports (*.json)",

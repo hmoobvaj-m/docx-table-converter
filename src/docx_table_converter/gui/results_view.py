@@ -8,7 +8,6 @@ from PySide6.QtCore import Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QHeaderView,
     QHBoxLayout,
     QMessageBox,
@@ -22,6 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from .accessibility import configure_table_accessibility
+from .file_dialogs import (
+    choose_open_file,
+    choose_save_file,
+    initial_directory,
+)
 from .layout import polish_result_table
 from .results import build_sections, load_report, save_report
 
@@ -156,10 +160,10 @@ class ResultsView(QWidget):
         self.export_button.setEnabled(True)
 
     def open_report(self):
-        filename, _ = QFileDialog.getOpenFileName(
+        filename, _ = choose_open_file(
             self,
             "Open saved report",
-            str(Path.cwd() / "reports"),
+            initial_directory("reports"),
             "JSON reports (*.json)",
         )
 
@@ -188,10 +192,10 @@ class ResultsView(QWidget):
         if self.data is None:
             return
 
-        filename, _ = QFileDialog.getSaveFileName(
+        filename, _ = choose_save_file(
             self,
             "Export operation report",
-            str(Path.cwd() / "reports" / "report.json"),
+            str(Path(initial_directory("reports")) / "report.json"),
             "JSON reports (*.json)",
         )
 

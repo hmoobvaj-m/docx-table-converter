@@ -7,7 +7,6 @@ from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -24,6 +23,11 @@ from PySide6.QtWidgets import (
 from .accessibility import NavigationController
 from .status_accessibility import StatusAccessibility
 from .appearance import AppearanceController
+from .file_dialogs import (
+    choose_directory,
+    choose_open_file,
+    initial_directory,
+)
 from .layout import (
     configure_operation_form,
     configure_status,
@@ -286,39 +290,30 @@ class ConversionPage(QWidget):
         self.fields[key] = edit
 
     def choose(self, edit, kind):
-        start = str(Path(edit.text() or ".").expanduser().absolute())
+        start = initial_directory(
+            edit.text(),
+            fallback="output" if kind == "single-output" else ".",
+        )
 
         if kind == "single-output":
             source = Path(self.fields["source"].text().strip()).expanduser()
             if source.suffix.lower() != ".docx":
                 self.fields["source"].setFocus()
                 return
-            initial = str(Path(edit.text()).expanduser().absolute().parent) if edit.text() else str(Path("output").absolute())
-            directory = QFileDialog.getExistingDirectory(
-                self, "Select output directory (original filename preserved)", initial
+            directory = choose_directory(
+                self, "Select output directory (original filename preserved)", start
             )
             selected = str(Path(directory) / source.name) if directory else ""
 
         elif kind == "directory":
-            selected = QFileDialog.getExistingDirectory(
+            selected = choose_directory(
                 self,
                 "Select directory",
                 start,
             )
 
-        elif kind == "save":
-            selected, _ = QFileDialog.getSaveFileName(
-                self,
-                "Output document",
-                start,
-                "Word documents (*.docx)",
-            )
-
-            if selected and not selected.lower().endswith(".docx"):
-                selected += ".docx"
-
         else:
-            selected, _ = QFileDialog.getOpenFileName(
+            selected, _ = choose_open_file(
                 self,
                 "Select document",
                 start,
