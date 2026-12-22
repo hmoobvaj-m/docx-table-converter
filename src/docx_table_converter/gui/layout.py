@@ -14,12 +14,12 @@ from PySide6.QtWidgets import (
 
 OPERATION_INTROS = {
     "single": (
-        "Single-document conversion",
-        "Convert and independently validate one SAP training document.",
+        "Convert tables to lists",
+        "The SAP Case Study profile also adjusts formatting outside tables.",
     ),
     "batch": (
-        "Batch conversion",
-        "Convert and independently validate a directory of SAP training documents.",
+        "Convert tables in multiple documents",
+        "The SAP Case Study profile also adjusts formatting outside tables.",
     ),
     "analyze": (
         "Document analysis",

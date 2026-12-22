@@ -58,7 +58,9 @@ def configure_operation_accessibility(page):
         )
 
         browse.setAccessibleDescription(
-            "Open a filesystem selection dialog."
+            "Choose an output folder and keep the original filename."
+            if page.mode == "single" and name == "output"
+            else "Open a filesystem selection dialog."
         )
 
         controls.append(browse)

@@ -145,7 +145,7 @@ class ConversionPage(QWidget):
                 str(REFERENCE),
             )
 
-            self.add_path("output", "&Output document (original filename)", "single-output")
+            self.add_path("output", "&Output document", "single-output")
 
         elif mode == "batch":
             self.add_path(
@@ -225,9 +225,6 @@ class ConversionPage(QWidget):
 
         else:
             raise ValueError(f"Unsupported page: {mode}")
-
-        if mode in ("single", "batch"):
-            self.form.addRow("Profile", QLabel("SAP Case Study"))
 
         actions = QHBoxLayout()
         actions.addStretch()

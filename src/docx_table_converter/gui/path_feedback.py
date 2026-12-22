@@ -7,6 +7,16 @@ from .appearance import apply_feedback_color
 from .layout import emphasize_feedback
 from .path_validation import inspect_paths
 
+PATH_HINTS = {
+    "source": "Choose a Word document (.docx).",
+    "reference": "Choose the reference document (.docx).",
+    "output": "Browse for a folder. The original filename is kept.",
+    "converted": "Choose the converted document (.docx).",
+    "input_dir": "Choose the folder containing your documents.",
+    "output_dir": "Choose a folder for converted documents.",
+    "report_dir": "Choose a folder for reports.",
+}
+
 PREFIXES = {
     "valid": "Valid",
     "info": "Information",
@@ -55,10 +65,7 @@ class PathFeedback(QObject):
             if row < 0:
                 raise RuntimeError(f"Unable to locate path field: {name}")
 
-            page.form.insertRow(
-                row + 1,
-                label,
-            )
+            page.form.insertRow(row + 1, "", label)
 
             self.labels[name] = label
 
@@ -95,7 +102,7 @@ class PathFeedback(QObject):
 
             if not values[name].strip() and name not in self.touched:
                 level = "neutral"
-                message = "Required: Choose a path."
+                message = f"Required: {PATH_HINTS[name]}"
 
             else:
                 level = result.level
