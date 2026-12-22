@@ -13,10 +13,10 @@ os.environ.setdefault(
 
 from PySide6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QTableWidget,
 )
 
+from docx_table_converter.gui import results_view
 from docx_table_converter.gui.results_view import ResultsView
 
 
@@ -110,7 +110,8 @@ def test_clear_results(view, report):
 
     assert view.data is None
     assert view.tabs.count() == 1
-    assert view.tabs.tabText(0) == "Raw JSON"
+    assert view.tabs.tabText(0) == "Summary"
+    assert view.tabs.currentWidget() is view.hint
     assert not view.raw.toPlainText()
     assert not view.copy_button.isEnabled()
     assert not view.export_button.isEnabled()
@@ -127,8 +128,8 @@ def test_open_report(
     path.write_text(json.dumps(report))
 
     monkeypatch.setattr(
-        QFileDialog,
-        "getOpenFileName",
+        results_view,
+        "choose_open_file",
         lambda *args, **kwargs: (
             str(path),
             "JSON reports (*.json)",
@@ -161,8 +162,8 @@ def test_copy_and_export(
     destination = tmp_path / "exported.json"
 
     monkeypatch.setattr(
-        QFileDialog,
-        "getSaveFileName",
+        results_view,
+        "choose_save_file",
         lambda *args, **kwargs: (
             str(destination),
             "JSON reports (*.json)",
@@ -192,3 +193,41 @@ def test_report_toolbar_position(view):
     assert view.open_button.isEnabled()
     assert not view.copy_button.isEnabled()
     assert not view.export_button.isEnabled()
+
+
+def test_empty_and_processing_states(view):
+    assert view.tabs.currentWidget() is view.hint
+    assert "saved report" in view.hint.text()
+
+    assert view.open_button.isEnabled()
+    assert not view.copy_button.isEnabled()
+    assert not view.export_button.isEnabled()
+
+    view.clear(busy=True)
+
+    assert "processing" in view.hint.text()
+    assert view.tabs.indexOf(view.raw) == -1
+
+
+def test_error_then_recovery(view, report):
+    view.set_result(report)
+
+    view.show_error("Could not read document")
+
+    assert view.tabs.count() == 1
+    assert view.tabs.currentWidget() is view.raw
+    assert view.tabs.tabText(0) == "Error details"
+
+    assert view.raw.toPlainText() == "Could not read document"
+
+    assert view.data is None
+
+    assert not view.copy_button.isEnabled()
+    assert not view.export_button.isEnabled()
+
+    view.set_result(report)
+
+    assert view.tabs.currentIndex() == 0
+    assert view.raw.accessibleName() == "Raw JSON results"
+
+    assert json.loads(view.raw.toPlainText()) == report

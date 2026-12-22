@@ -7,7 +7,6 @@ from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -24,6 +23,11 @@ from PySide6.QtWidgets import (
 from .accessibility import NavigationController
 from .status_accessibility import StatusAccessibility
 from .appearance import AppearanceController
+from .file_dialogs import (
+    choose_directory,
+    choose_open_file,
+    initial_directory,
+)
 from .layout import (
     configure_operation_form,
     configure_status,
@@ -141,7 +145,7 @@ class ConversionPage(QWidget):
                 str(REFERENCE),
             )
 
-            self.add_path("output", "&Output document (original filename)", "single-output")
+            self.add_path("output", "&Output document", "single-output")
 
         elif mode == "batch":
             self.add_path(
@@ -222,9 +226,6 @@ class ConversionPage(QWidget):
         else:
             raise ValueError(f"Unsupported page: {mode}")
 
-        if mode in ("single", "batch"):
-            self.form.addRow("Profile", QLabel("SAP Case Study"))
-
         actions = QHBoxLayout()
         actions.addStretch()
 
@@ -286,39 +287,30 @@ class ConversionPage(QWidget):
         self.fields[key] = edit
 
     def choose(self, edit, kind):
-        start = str(Path(edit.text() or ".").expanduser().absolute())
+        start = initial_directory(
+            edit.text(),
+            fallback="output" if kind == "single-output" else ".",
+        )
 
         if kind == "single-output":
             source = Path(self.fields["source"].text().strip()).expanduser()
             if source.suffix.lower() != ".docx":
                 self.fields["source"].setFocus()
                 return
-            initial = str(Path(edit.text()).expanduser().absolute().parent) if edit.text() else str(Path("output").absolute())
-            directory = QFileDialog.getExistingDirectory(
-                self, "Select output directory (original filename preserved)", initial
+            directory = choose_directory(
+                self, "Select output directory (original filename preserved)", start
             )
             selected = str(Path(directory) / source.name) if directory else ""
 
         elif kind == "directory":
-            selected = QFileDialog.getExistingDirectory(
+            selected = choose_directory(
                 self,
                 "Select directory",
                 start,
             )
 
-        elif kind == "save":
-            selected, _ = QFileDialog.getSaveFileName(
-                self,
-                "Output document",
-                start,
-                "Word documents (*.docx)",
-            )
-
-            if selected and not selected.lower().endswith(".docx"):
-                selected += ".docx"
-
         else:
-            selected, _ = QFileDialog.getOpenFileName(
+            selected, _ = choose_open_file(
                 self,
                 "Select document",
                 start,
@@ -385,7 +377,6 @@ class MainWindow(QMainWindow):
             self.status,
             emphasis=True,
         )
-        self.status.setWordWrap(True)
         self.status.setAccessibleName("Operation status")
 
         layout.addWidget(self.status)
@@ -400,7 +391,6 @@ class MainWindow(QMainWindow):
         self.batch_detail = QLabel()
 
         configure_status(self.batch_detail)
-        self.batch_detail.setWordWrap(True)
         self.batch_detail.setAccessibleName("Batch processing details")
         self.batch_detail.hide()
 
@@ -455,7 +445,7 @@ class MainWindow(QMainWindow):
         self.tabs.setEnabled(False)
         self.navigation.set_busy(True)
 
-        self.result_view.clear()
+        self.result_view.clear(busy=True)
         self.result_view.setEnabled(False)
         self.status.setText("Processing…")
 
@@ -579,8 +569,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def show_error(self, message):
         self.status.setText("Operation failed")
-        self.result_view.clear()
-        self.results.setPlainText(message)
+        self.result_view.show_error(message)
 
         self.status_accessibility.error(message)
 

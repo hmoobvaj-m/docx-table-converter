@@ -194,6 +194,6 @@ def test_single_browse_preserves_original_filename(window, monkeypatch, tmp_path
     source.touch()
     output.mkdir()
     page.fields["source"].setText(str(source))
-    monkeypatch.setattr(app.QFileDialog, "getExistingDirectory", lambda *args: str(output))
+    monkeypatch.setattr(app, "choose_directory", lambda *args: str(output))
     page.choose(page.fields["output"], "single-output")
     assert page.fields["output"].text() == str(output / source.name)
